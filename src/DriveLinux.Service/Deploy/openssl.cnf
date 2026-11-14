@@ -1,0 +1,15 @@
+# The OpenSSL configuration the service and its session commands run under, named by OPENSSL_CONF in the unit and the
+# launcher. .NET on Linux reaches TLS through OpenSSL and loads this configuration for the whole process, the SDK's own
+# connections included, which no setting in the SDK can reach. TLS 1.3 is the floor: every TLS 1.3 handshake uses an
+# ephemeral key exchange and an authenticated cipher, so forward secrecy is a property of this client rather than of
+# whatever the server chooses. Proton's API negotiates TLS 1.3 with X25519.
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_configuration
+
+[ssl_configuration]
+system_default = tls_floor
+
+[tls_floor]
+MinProtocol = TLSv1.3

@@ -1,0 +1,143 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DriveLinux.App.ViewModels"
+        xmlns:views="using:DriveLinux.App.Views"
+        x:Class="DriveLinux.App.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="Linux Client for Proton Drive"
+        Width="1000" Height="680" MinWidth="760" MinHeight="520"
+        Background="{DynamicResource Brush.Ground}"
+        Foreground="{DynamicResource Brush.Text}"
+        FontSize="14">
+  <Window.Styles>
+    <Style Selector="RadioButton.nav">
+      <Setter Property="MinHeight" Value="38" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Panel>
+            <Border Name="Back" CornerRadius="4" Background="Transparent" Padding="12,0">
+              <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+            </Border>
+            <Rectangle Name="Indicator" Width="3" Height="16" RadiusX="1" RadiusY="1" Margin="-1,0,0,0"
+                       HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource Brush.Primary}" IsVisible="False" />
+          </Panel>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="RadioButton.nav:pointerover /template/ Border#Back">
+      <Setter Property="Background" Value="{DynamicResource Brush.Selection}" />
+    </Style>
+    <Style Selector="RadioButton.nav:checked /template/ Border#Back">
+      <Setter Property="Background" Value="{DynamicResource Brush.Selection}" />
+    </Style>
+    <Style Selector="RadioButton.nav:checked /template/ Rectangle#Indicator">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+  </Window.Styles>
+
+  <Grid ColumnDefinitions="230,*">
+    <!-- Sidebar: the navigation, then the status and the storage beneath a separator, as the Windows client lays them out. -->
+    <DockPanel Grid.Column="0" Margin="0,4,0,20">
+      <ItemsControl DockPanel.Dock="Top" Margin="4,0" ItemsSource="{Binding Navigation}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:NavigationItem">
+            <RadioButton Classes="nav" GroupName="navigation" Margin="0,2,0,0" IsChecked="{Binding IsSelected}">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <PathIcon Width="16" Height="16" Foreground="{DynamicResource Brush.Text}"
+                          Data="{Binding IconKey, Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                <Border CornerRadius="8" Background="{DynamicResource Brush.Negative}" MinWidth="16" Padding="6,1"
+                        VerticalAlignment="Center" IsVisible="{Binding HasBadge}">
+                  <TextBlock Text="{Binding Badge}" FontSize="11" Foreground="{DynamicResource Brush.Surface}"
+                             HorizontalAlignment="Center" />
+                </Border>
+              </StackPanel>
+            </RadioButton>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Brush.Separator}" BorderThickness="0,1,0,0" Padding="20,10,20,0" Margin="0,4,0,0">
+        <StackPanel Spacing="18">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <PathIcon Width="16" Height="16"
+                      Data="{Binding StatusIconKey, Converter={x:Static views:ResourceKeyConverter.Instance}}"
+                      Foreground="{Binding StatusBrushKey, Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+            <StackPanel Spacing="2">
+              <TextBlock Text="{Binding Status.Text}" TextWrapping="Wrap" MaxWidth="160" />
+              <TextBlock Text="{Binding StatusDetail}" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" TextWrapping="Wrap" MaxWidth="160"
+                         IsVisible="{Binding StatusDetail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <TextBlock Text="{Binding WorkingDetail}" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" TextWrapping="Wrap" MaxWidth="160"
+                         IsVisible="{Binding WorkingDetail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <PathIcon Width="16" Height="16" Foreground="{DynamicResource Brush.Text}"
+                        Data="{Binding Source='Icon.Cloud', Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+              <TextBlock Text="Storage" />
+            </StackPanel>
+            <ProgressBar Height="8" MinHeight="8" Minimum="0" Maximum="1" Value="{Binding StorageFraction}"
+                         Foreground="{DynamicResource Brush.Primary}" Background="{DynamicResource Brush.Separator}" CornerRadius="4" />
+            <TextBlock Text="{Binding StorageText}" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </DockPanel>
+
+    <!-- The page, on its own surface with the Windows client's rounded corner; a page not yet built shows its title. -->
+    <Border Grid.Column="1" Background="{DynamicResource Brush.Surface}" BorderBrush="{DynamicResource Brush.Separator}"
+            BorderThickness="1,1,0,0" CornerRadius="12,0,0,0" ClipToBounds="True">
+      <Panel>
+        <StackPanel Margin="24" Spacing="8" IsVisible="{Binding CurrentPage, Converter={x:Static ObjectConverters.IsNull}}">
+          <TextBlock Text="{Binding Current.Label}" FontSize="20" FontWeight="SemiBold" />
+        </StackPanel>
+        <ContentControl Content="{Binding CurrentPage}">
+          <ContentControl.DataTemplates>
+            <DataTemplate DataType="vm:ActivityViewModel">
+              <views:ActivityView />
+            </DataTemplate>
+            <DataTemplate DataType="vm:MyComputerViewModel">
+              <views:MyComputerView />
+            </DataTemplate>
+            <DataTemplate DataType="vm:SharedWithMeViewModel">
+              <views:SharedWithMeView />
+            </DataTemplate>
+            <DataTemplate DataType="vm:SettingsViewModel">
+              <views:SettingsView />
+            </DataTemplate>
+            <DataTemplate DataType="vm:AccountViewModel">
+              <views:AccountView />
+            </DataTemplate>
+            <DataTemplate DataType="vm:AboutViewModel">
+              <views:AboutView />
+            </DataTemplate>
+          </ContentControl.DataTemplates>
+        </ContentControl>
+      </Panel>
+    </Border>
+
+    <!-- A dialog over the whole window, its question or message on a surface of its own. -->
+    <Border Grid.ColumnSpan="2" Background="#99000000" IsVisible="{Binding Dialog, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <Border DataContext="{Binding Dialog}" x:DataType="vm:DialogViewModel" Background="{DynamicResource Brush.Surface}"
+              BorderBrush="{DynamicResource Brush.Separator}" BorderThickness="1" CornerRadius="8" Padding="24"
+              MaxWidth="480" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="12">
+          <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <ItemsControl ItemsSource="{Binding Lines}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,0,0,8" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
+            <Button Content="{Binding Confirm}" Classes="accent" Command="{Binding AcceptCommand}" IsVisible="{Binding IsQuestion}" />
+            <Button Content="{Binding Close}" Command="{Binding DismissCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</Window>

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Purging deletes what the service and the first sign-in made: the state directory, the sealed store key with anything set
+# aside beside it, and the account's drop-in. Every synced folder, on this machine and in Proton Drive, is left as it is,
+# with the copies a root's recovery area keeps inside it. On a booted system systemd is then reloaded, the unit gone.
+set -e
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/drive-linux /etc/systemd/system/drive-linux.service.d
+    rm -f /etc/credstore.encrypted/drive-linux.cred /etc/credstore.encrypted/drive-linux.cred.unopenable /etc/credstore.encrypted/.drive-linux.cred.new
+fi
+if { [ "$1" = remove ] || [ "$1" = purge ]; } && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+fi

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Enables the package's unit, whose own conditions keep it stopped until a sign-in has stored a session and written the
+# account's drop-in, so a fresh installation starts nothing. On a booted system it also reloads systemd so the unit is
+# read, and an upgrade restarts a running service onto the new files; a service that was stopped stays stopped.
+set -e
+if [ "$1" = configure ]; then
+    systemctl enable --quiet drive-linux.service
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if [ -n "${2:-}" ]; then
+            systemctl try-restart drive-linux.service
+        fi
+    fi
+fi

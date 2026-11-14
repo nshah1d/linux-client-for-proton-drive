@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>DriveLinux.Local</AssemblyName>
+    <RootNamespace>DriveLinux.Local</RootNamespace>
+    <!-- The system call layer passes structures and buffers to libc by pointer. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DriveLinux.Local.Tests" />
+    <InternalsVisibleTo Include="DriveLinux.Sync.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(VendorRoot)windows-drive/sync/cs/src/Proton.Drive.Sdk.Sync.Shared/Proton.Drive.Sdk.Sync.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

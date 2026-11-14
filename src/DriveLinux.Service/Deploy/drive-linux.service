@@ -1,0 +1,89 @@
+# The app's service, run by systemd with the sealed store key, synchronising every registered root of /var/lib/drive-linux
+# and answering /run/drive-linux/control.sock, where the desktop app and every command caller reach it. The package
+# installs it with the whole app under /opt/drive-linux, which root owns from the file system's root down, so no process
+# of the service's own user can change what it runs. The account it runs as, the trees it may write and the keys it hides
+# come from the drop-in the first sign-in writes, /etc/systemd/system/drive-linux.service.d/account.conf, and without
+# that drop-in the unit does not start rather than run as root. The package enables it, so it starts at every boot with
+# nobody signed in to the desktop, as the service that keeps the machine's folders synchronised must. It starts only once
+# a session is stored: before the first sign-in there is nothing it could do, and `serve` refuses to run without a
+# session, so an unconditional start would fail and restart every 30 seconds until someone signed in. The launcher's
+# sign-in starts it once the first session is stored.
+#
+# The service sees the system read-only and every home directory as an empty, read-only tree. Its state and runtime
+# directories are its own, and the trees the drop-in names, where its roots and restores may lie, are bound back writable
+# and are all it can write. Nothing else in a home, such as the user's shell startup files,
+# user units or credentials, can be read or written by it, so code running in the service can neither take what the user
+# holds nor leave anything the user will later run; the user's keys stay out of its sight
+# even inside a named tree. It writes no core dump, holds no capability, makes only the system calls of an ordinary
+# service on this architecture, and opens only Unix, IPv4, IPv6 and netlink sockets. RestrictSUIDSGID is left out on
+# purpose: systemd cannot read the mode inside openat2's argument, so it refuses openat2 altogether with ENOSYS, and
+# every confined open the client makes is an openat2; NoNewPrivileges already keeps a set-ID file from granting
+# anything, and the client sets every mode it publishes without the set-ID bits. Its TLS starts at version 1.3, set by
+# the OpenSSL configuration shipped with the build. The build's libdrivelinux_altstack.so is preloaded, so every thread
+# handles signals on an alternate stack large enough for the runtime once Proton's cryptography has loaded; the service
+# refuses to start without it.
+#
+# Memory is bounded as a share of the machine: throttled above half of physical memory and killed at three quarters, so a
+# fault cannot take the machine and how large a root may be follows the machine it runs on. Proton's sync engine keeps about
+# 4 KiB for each file of a root, so the service reads the throttle back when it starts and refuses a root that could not
+# fit beneath it; a killed service is restarted and continues from its journal. It may run 256 tasks and hold 4,096 descriptors,
+# against peaks of 37 threads and 265 descriptors measured under churn, scale and 2 GiB transfers. Its processor weight
+# of 20 against the default 100, and its nice value of 10, put other system services first when the processor is
+# contended; neither reaches what users run in their sessions or their own units, which systemd places in another slice
+# of equal weight, so the service also holds its background reading while the machine's own pressure readings stand high.
+[Unit]
+Description=Linux Client for Proton Drive
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/drive-linux/session.store
+ConditionPathExists=/etc/systemd/system/drive-linux.service.d/account.conf
+
+[Service]
+Type=notify
+NotifyAccess=main
+Environment=DOTNET_ROOT=/opt/drive-linux/runtime DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 OPENSSL_CONF=/opt/drive-linux/service/Deploy/openssl.cnf LD_PRELOAD=/opt/drive-linux/service/libdrivelinux_altstack.so
+ExecStart=/opt/drive-linux/runtime/dotnet /opt/drive-linux/service/DriveLinux.Service.dll serve --state /var/lib/drive-linux --account proton
+StateDirectory=drive-linux
+StateDirectoryMode=0700
+RuntimeDirectory=drive-linux
+RuntimeDirectoryMode=0700
+LoadCredentialEncrypted=drive-linux-store-key:/etc/credstore.encrypted/drive-linux.cred
+UMask=0077
+LimitCORE=0
+MemoryHigh=50%
+MemoryMax=75%
+TasksMax=256
+LimitNOFILE=4096
+CPUWeight=20
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+Restart=on-failure
+RestartSec=30
+# 78 is the refusal of a state directory that cannot be used, which no restart repairs.
+RestartPreventExitStatus=78
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

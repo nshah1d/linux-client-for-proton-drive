@@ -1,0 +1,17 @@
+#!/bin/sh
+# On removal, ends the session the running service holds, as the account the drop-in names, since its control socket
+# answers that account alone, so the sign-in is revoked at Proton and not only forgotten here. It then stops the service
+# and any sign-in or session check still running, and disables the unit. An upgrade leaves everything running.
+set -e
+account=/etc/systemd/system/drive-linux.service.d/account.conf
+if [ "$1" = remove ]; then
+    if [ -d /run/systemd/system ]; then
+        user=$(sed -n 's/^User=//p' "$account" 2>/dev/null || true)
+        if [ -n "$user" ] && systemctl is-active --quiet drive-linux.service; then
+            runuser -u "$user" -- /opt/drive-linux/drive-linux call sign_out --key "package-removal-$(date +%s%N)" >/dev/null 2>&1 \
+                || echo "The sign-in couldn't be ended at Proton. Sign out of this session in Proton's account settings." >&2
+        fi
+        systemctl stop drive-linux.service 'drive-linux-*.service' || true
+    fi
+    systemctl disable --quiet drive-linux.service || true
+fi

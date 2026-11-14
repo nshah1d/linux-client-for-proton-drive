@@ -1,0 +1,11 @@
+{
+  "repository": "nshah1d/linux-client-for-proton-drive",
+  "signer_workflow": "nshah1d/linux-client-for-proton-drive/.github/workflows/release.yml",
+  "signers": [
+    {
+      "principal": "nshah1d",
+      "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBKwEqaWXbLqDQu8vHgbG9c0DceBtoiFLug785xyAyln",
+      "valid_after": "20261113"
+    }
+  ]
+}

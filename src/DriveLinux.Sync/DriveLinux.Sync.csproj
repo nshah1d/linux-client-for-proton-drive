@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>DriveLinux.Sync</AssemblyName>
+    <RootNamespace>DriveLinux.Sync</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DriveLinux.Local.Tests" />
+    <InternalsVisibleTo Include="DriveLinux.Sync.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DriveLinux.Local/DriveLinux.Local.csproj" />
+    <ProjectReference Include="$(VendorRoot)windows-drive/sync/cs/src/Proton.Drive.Sdk.Sync.DataAccess/Proton.Drive.Sdk.Sync.DataAccess.csproj" />
+  </ItemGroup>
+
+</Project>

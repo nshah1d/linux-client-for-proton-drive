@@ -1,0 +1,105 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DriveLinux.App.ViewModels"
+             xmlns:views="using:DriveLinux.App.Views"
+             x:Class="DriveLinux.App.Views.MyComputerView"
+             x:DataType="vm:MyComputerViewModel">
+  <Panel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24">
+      <StackPanel Margin="4">
+        <TextBlock Text="My computer" FontSize="20" FontWeight="SemiBold" />
+        <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}"
+                   Text="Sync folders between this computer and Proton Drive. Synced files are stored on this computer." />
+
+        <!-- The folder list, as the Windows client's FolderListView lays it out: a header, then one row per folder. -->
+        <StackPanel IsVisible="{Binding HasFolders}">
+          <TextBlock Text="Synced folders" FontWeight="SemiBold" Margin="0,24,0,0" />
+          <Border BorderBrush="{DynamicResource Brush.Separator}" BorderThickness="0,0,0,1" Padding="0,0,0,10" Margin="0,24,0,0">
+            <TextBlock Text="Name" Margin="7,0,0,0" />
+          </Border>
+          <ItemsControl ItemsSource="{Binding Folders}" Margin="0,5,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:FolderViewModel">
+                <Grid ColumnDefinitions="32,*,Auto" MinHeight="44" ToolTip.Tip="{Binding Path}">
+                  <PathIcon Grid.Column="0" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource Brush.Text}"
+                            Data="{Binding Source='Icon.Fluent.Folder', Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+                  <StackPanel Grid.Column="1" Margin="7,6,0,6" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <PathIcon Width="12" Height="12" VerticalAlignment="Center"
+                                Data="{Binding IconKey, Converter={x:Static views:ResourceKeyConverter.Instance}}"
+                                Foreground="{Binding BrushKey, Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+                      <TextBlock Text="{Binding StateText}" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Detail}" IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}" />
+                  </StackPanel>
+                  <Button Grid.Column="2" Margin="15,0,0,0" VerticalAlignment="Center" Background="Transparent" Padding="8,4"
+                          ToolTip.Tip="More">
+                    <PathIcon Width="16" Height="16" Foreground="{DynamicResource Brush.Text}"
+                              Data="{Binding Source='Icon.Fluent.More', Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="Open folder" Command="{Binding OpenCommand}" />
+                        <MenuItem Header="Resume sync" Command="{Binding ResumeCommand}" IsVisible="{Binding IsPaused}" />
+                        <MenuItem Header="Pause sync" IsVisible="{Binding !IsPaused}" ItemsSource="{Binding PauseOptions}">
+                          <MenuItem.ItemContainerTheme>
+                            <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="vm:FolderPause">
+                              <Setter Property="Header" Value="{Binding Label}" />
+                              <Setter Property="Command" Value="{Binding Command}" />
+                            </ControlTheme>
+                          </MenuItem.ItemContainerTheme>
+                        </MenuItem>
+                        <MenuItem Header="Remove folder" Command="{Binding RemoveCommand}" />
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Content="Add folder" Margin="0,16,0,0" HorizontalAlignment="Left" Click="OnAddFolders" />
+        </StackPanel>
+
+        <!-- With no folder yet, the Windows client's introduction and its one button. -->
+        <StackPanel IsVisible="{Binding !HasFolders}" HorizontalAlignment="Center" Margin="0,60,0,0">
+          <TextBlock Text="Sync your folders" FontSize="20" HorizontalAlignment="Center" />
+          <TextBlock Text="Add a folder to sync it with Proton Drive" Margin="0,8,0,0"
+                     Foreground="{DynamicResource Brush.SecondaryText}" HorizontalAlignment="Center" />
+          <Button Content="Add folder" Margin="0,24,0,0" HorizontalAlignment="Center" Click="OnAddFolders" />
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- Adding a folder: the local folder chosen, and the Proton Drive folder it syncs with. -->
+    <Border IsVisible="{Binding Adding, Converter={x:Static ObjectConverters.IsNotNull}}" Background="{DynamicResource Brush.Surface}">
+      <ScrollViewer Padding="24">
+        <StackPanel Margin="4" Spacing="12" DataContext="{Binding Adding}" x:DataType="vm:AddFolderViewModel">
+          <TextBlock Text="Add folder" FontSize="20" FontWeight="SemiBold" />
+          <TextBlock Text="{x:Static vm:AddFolderViewModel.WhatItKeeps}" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}" />
+          <TextBlock Text="This computer" FontWeight="SemiBold" Margin="0,12,0,0" />
+          <TextBlock Text="{Binding LocalPath}" TextWrapping="Wrap" />
+          <TextBlock Text="Proton Drive" FontWeight="SemiBold" Margin="0,12,0,0" />
+          <RadioButton GroupName="remote" Content="A folder in My files" IsChecked="{Binding !UseShare}" />
+          <TextBox Text="{Binding RemotePath}" Margin="28,0,0,0" MaxWidth="420" HorizontalAlignment="Left" Width="420" />
+          <TextBlock Text="Enter a path from My files, such as Documents/Work. Any missing folders will be created when you add it."
+                     Margin="28,0,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}" />
+          <RadioButton GroupName="remote" Content="A folder shared with me" IsChecked="{Binding UseShare}" />
+          <ComboBox ItemsSource="{Binding Shares}" SelectedItem="{Binding Share}" Margin="28,0,0,0" Width="420" IsEnabled="{Binding UseShare}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:SharedChoice">
+                <TextBlock Text="{Binding Text}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="{Binding SharesNote}" IsVisible="{Binding SharesNote, Converter={x:Static ObjectConverters.IsNotNull}}"
+                     Margin="28,0,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}" />
+          <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,12,0,0">
+            <Button Content="Continue" Classes="accent" Command="{Binding ContinueCommand}" />
+            <Button Content="Cancel" Command="{Binding CancelCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </Panel>
+</UserControl>

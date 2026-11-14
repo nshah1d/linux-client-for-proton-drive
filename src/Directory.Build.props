@@ -1,0 +1,29 @@
+<Project>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Authors>Nauman Shahid</Authors>
+    <Product>Linux Client for Proton Drive</Product>
+  </PropertyGroup>
+
+  <!-- The build names itself, so the service's version answer and the app's About say exactly which build they are. -->
+  <PropertyGroup Condition="'$(DriveLinuxBuild)' != ''">
+    <InformationalVersion>$(DriveLinuxBuild)</InformationalVersion>
+  </PropertyGroup>
+
+  <!-- Upstream sources are extracted beside this tree by the build script and are never edited. -->
+  <PropertyGroup>
+    <VendorRoot>$(MSBuildThisFileDirectory)../vendor/</VendorRoot>
+  </PropertyGroup>
+
+</Project>

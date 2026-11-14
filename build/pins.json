@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "dotnet": {
+    "sdk": "10.0.404",
+    "runtime": "10.0.15",
+    "archive": "dotnet-sdk-10.0.404-linux-x64.tar.gz",
+    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-linux-x64.tar.gz",
+    "sha512": "577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50",
+    "tree_sha256": "1629c0156c6317cb8e1c6bd5d6313f90a90e4681a606020cd83b4de1df5ef0f2"
+  },
+  "go": {
+    "version": "go1.27.4",
+    "archive": "go1.27.4.linux-amd64.tar.gz",
+    "url": "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
+    "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+    "tree_sha256": "ad105ecb63176cb91752a359ecc9d35fdbab9684d0b6e5a0b8e2a8ceaf38d6ea"
+  },
+  "sources": {
+    "repositories": {
+      "ProtonDriveApps/sdk": {
+        "commit": "8ffae007b0fbb8bcef53514719d6f093bb32dcf9",
+        "archive_sha256": "97b6ec4867ec8ddea39b5bccc03cb6b8035c1ff4930eeb7b338f4891058a11b0"
+      },
+      "ProtonDriveApps/windows-drive": {
+        "commit": "ba24801b8e566b6d0967b602d90832389152efe7",
+        "archive_sha256": "c7e619a25d93534ebd0ab9a8d52f1463be02aec125e6d5acce58a4b3783f8a20"
+      },
+      "ProtonDriveApps/dotnet-crypto": {
+        "commit": "d7b330494fd600a45ca3c5ca29434cfc9acf72c3",
+        "archive_sha256": "fca6f0ad7b365275f9b07f9595668efc86401891696e3e245aae1531ee802e0e"
+      }
+    }
+  },
+  "proton_cryptography": {
+    "source_repository": "ProtonDriveApps/dotnet-crypto",
+    "upstream_version": "0.31.0",
+    "label": "0.31.0-src.d7b33049.pdl-1",
+    "package_sha256": "589d602f281177ee63f0ef0b946bc843aa7455a598019dd07964fce1abfae171"
+  },
+  "patches": [
+    {
+      "repository": "ProtonDriveApps/dotnet-crypto",
+      "file": "build/patches/dotnet-crypto/0001-armour-codecs-free-their-stream-handles.patch",
+      "sha256": "957a690cca364e93cfcce554c038940e882d5f0a99bce61e7849e645633a8599",
+      "reason": "PgpArmorDecoder.Decode and PgpArmorEncoder.Encode free the handle to their output stream only when the native call fails, so every successful call keeps its stream and buffer for the life of the process; both now free it in finally."
+    }
+  ]
+}

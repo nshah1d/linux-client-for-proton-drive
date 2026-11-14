@@ -1,0 +1,32 @@
+<Project>
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <!-- The engine's data layer brings the SQLitePCLRaw 2.x bundle and the SDK the 3.x line; both ship a native
+       libe_sqlite3, and build copy order alone would pick one. Pinning the bundle to the SDK's line leaves a
+       single provider set and one native library, the SQLite package's. -->
+  <ItemGroup>
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <PackageVersion Include="SQLitePCLRaw.core" Version="3.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="xunit.v3.mtp-v2" Version="3.2.2" />
+  </ItemGroup>
+
+  <!-- The desktop app: Avalonia renders its own controls, so the app looks the same on every desktop, and its packages,
+       native renderers included, come from NuGet under these locks like every other input. The tray asks the session
+       bus through the library Avalonia's own desktop integration ships with, at the version it is already locked to. -->
+  <ItemGroup>
+    <PackageVersion Include="Avalonia" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.4" />
+    <PackageVersion Include="Avalonia.Headless.XUnit" Version="12.1.4" />
+    <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageVersion Include="Tmds.DBus.Protocol" Version="0.94.1" />
+  </ItemGroup>
+
+</Project>

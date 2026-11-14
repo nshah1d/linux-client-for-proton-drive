@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DriveLinux.App.ViewModels"
+             xmlns:app="using:DriveLinux.App"
+             x:Class="DriveLinux.App.Views.AboutView"
+             x:DataType="vm:AboutViewModel">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24">
+    <StackPanel Margin="4" Spacing="8">
+      <TextBlock Text="About" FontSize="20" FontWeight="SemiBold" />
+
+      <!-- The app's profile: its mark and name, the credit, and the credit's links as compact chips opened in the
+           desktop's browser; Ko-fi alone takes the accent. -->
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,16,0,0">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+          <PathIcon Width="40" Height="40" VerticalAlignment="Top" Foreground="{DynamicResource Brush.Primary}"
+                    Data="{StaticResource Icon.Fluent.FolderFilled}" />
+          <StackPanel Grid.Column="1" Spacing="4">
+            <TextBlock Text="{x:Static vm:AboutViewModel.Name}" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Text="{x:Static app:About.Credit}" Foreground="{DynamicResource Brush.SecondaryText}" />
+            <ItemsControl ItemsSource="{Binding Links}" Margin="0,8,0,0">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel ItemSpacing="8" LineSpacing="8" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AboutLinkChoice">
+                  <Button Content="{Binding Label}" Command="{Binding Open}" Classes.accent="{Binding Support}"
+                          CornerRadius="14" Padding="12,5" FontSize="12" FontWeight="SemiBold" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <TextBlock Text="{x:Static vm:AboutViewModel.Disclaimer}" TextWrapping="Wrap" Margin="0,16,0,0"
+                 Foreground="{DynamicResource Brush.SecondaryText}" />
+
+      <!-- The Windows client's current version, for each part of this client. -->
+      <TextBlock Text="Current version" FontWeight="SemiBold" Margin="0,24,0,0" />
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0">
+        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="24" RowSpacing="8">
+          <TextBlock Grid.Row="0" Text="App" Foreground="{DynamicResource Brush.SecondaryText}" />
+          <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersion}" TextWrapping="Wrap" />
+          <TextBlock Grid.Row="1" Text="Sync service" Foreground="{DynamicResource Brush.SecondaryText}" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ServiceVersion}" TextWrapping="Wrap" />
+          <TextBlock Grid.Row="2" Text="Protocol" Foreground="{DynamicResource Brush.SecondaryText}"
+                     IsVisible="{Binding Protocol, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Protocol}"
+                     IsVisible="{Binding Protocol, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Grid.Row="3" Text="Runtime" Foreground="{DynamicResource Brush.SecondaryText}" />
+          <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Runtime}" />
+        </Grid>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

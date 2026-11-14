@@ -1,0 +1,81 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DriveLinux.App.ViewModels"
+             x:Class="DriveLinux.App.Views.AccountView"
+             x:DataType="vm:AccountViewModel">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24">
+    <StackPanel Margin="4">
+      <TextBlock Text="Account" FontSize="20" FontWeight="SemiBold" />
+
+      <!-- Who is signed in, with Proton's own page for managing the account. -->
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,16,0,0">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding Address}" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}"
+                       IsVisible="{Binding Address, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+          <Button Grid.Column="1" Content="Manage account" Command="{Binding ManageAccountCommand}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- The storage the account holds and Proton's plans; the whole section stays hidden until the account is read. -->
+      <StackPanel IsVisible="{Binding StorageText, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Text="Storage" FontWeight="SemiBold" Margin="0,24,0,0" />
+        <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+              <TextBlock Text="{Binding StorageText}" />
+              <TextBlock Text="Get more storage" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="See plans" Command="{Binding SeePlansCommand}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+      </StackPanel>
+
+      <!-- Security: Proton's own pages for the password and the sessions, each with its description. -->
+      <TextBlock Text="Security" FontWeight="SemiBold" Margin="0,24,0,0" />
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Text="Password" />
+            <TextBlock Text="Change your Proton Account password." FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Brush.SecondaryText}" />
+          </StackPanel>
+          <Button Grid.Column="1" Content="Change" Command="{Binding ChangePasswordCommand}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Text="Signed-in devices" />
+            <TextBlock Text="Manage where you're signed in to your Proton Account."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}" />
+          </StackPanel>
+          <Button Grid.Column="1" Content="Manage" Command="{Binding ManageSessionsCommand}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- Signing out ends the session the service holds; signing in runs the launcher's sign-in in a terminal. -->
+      <TextBlock Text="Account" FontWeight="SemiBold" Margin="0,24,0,0" />
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0"
+              IsVisible="{Binding SignedIn}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Text="Sign out" />
+            <TextBlock Text="Signing out stops sync. Sign in again with the same account to continue."
+                       FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}" />
+          </StackPanel>
+          <Button Grid.Column="1" Content="Sign out" Command="{Binding SignOutCommand}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0"
+              IsVisible="{Binding !SignedIn}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <TextBlock Text="Sign in" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="Sign in" Classes="accent" Command="{Binding SignInCommand}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

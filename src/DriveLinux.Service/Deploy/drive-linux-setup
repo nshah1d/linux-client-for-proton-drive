@@ -1,0 +1,200 @@
+#!/usr/bin/python3
+"""Sets this machine up for the account that signs in: the unit's drop-in for that account and the sealed store key.
+
+Usage: sudo drive-linux-setup --account <name> [--writable <folder>]...
+
+The launcher's sign-in runs this as root before signing in. The package's unit names no account and does not start
+without the drop-in written here, /etc/systemd/system/drive-linux.service.d/account.conf, which gives it the account the
+service runs as, the folders it may write in and the account's keys it never sees. The folders are the account's own data
+folders that exist, those named with --writable and those an earlier sign-in recorded; a folder no longer usable is left
+out, saying so. The service runs as one account, so a sign-in from any other is refused, naming the account to use.
+
+The store key is made here when it is missing: 32 bytes from the kernel's random source, sealed by systemd-creds to the
+TPM 2.0 and the host key, or to the host key alone where the machine has no TPM, bound to no PCR so a change to Secure
+Boot or to the firmware's certificates leaves it opening. A key the machine can no longer open is set aside with the session it opened, and a new key made, so
+the person signs in afresh. Nothing here starts or stops the unit.
+"""
+import argparse
+import grp
+import os
+import pathlib
+import pwd
+import re
+import subprocess
+import sys
+
+DROP_IN = pathlib.Path('/etc/systemd/system/drive-linux.service.d/account.conf')
+CREDENTIAL = pathlib.Path('/etc/credstore.encrypted/drive-linux.cred')
+CREDENTIAL_NAME = 'drive-linux-store-key'
+SESSION = pathlib.Path('/var/lib/drive-linux/session.store')
+INSTALL = '/opt/drive-linux'
+# The user's data folders a root or a restore may lie in without being named: each desktop's key in user-dirs.dirs, with
+# the name a home has where that file names none.
+STANDARD_FOLDERS = (('DESKTOP', 'Desktop'), ('DOCUMENTS', 'Documents'), ('DOWNLOAD', 'Downloads'), ('MUSIC', 'Music'),
+                    ('PICTURES', 'Pictures'), ('PUBLICSHARE', 'Public'), ('VIDEOS', 'Videos'))
+# Trees that are the system's or the installation's own: binding one writable would undo the read-only view of the system.
+SYSTEM_TREES = ('/bin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/proc', '/root', '/run', '/sbin', '/sys', '/usr', INSTALL)
+# What a unit, and the launcher's double-quoted argument, can carry unchanged: systemd reads a colon as source and
+# destination and splits on whitespace, reads a percent sign as a specifier, and the shell expands the rest.
+PLAIN_PATH = re.compile(r'/[^\s:%\\"\'$`\x00-\x1f\x7f]+')
+# What a writable tree may be named: the same, except that a space is carried by writing the tree in double quotes.
+CARRIED_PATH = re.compile(r'/[^:%\\"\'$`\x00-\x1f\x7f]+')
+PLAIN_NAME = re.compile(r'[A-Za-z0-9._-]+')
+
+
+def usable_tree(tree):
+    """Whether the service could be given this tree writable: named plainly, reached without a link, present, and not the system's."""
+    return (CARRIED_PATH.fullmatch(tree) is not None and os.path.realpath(tree) == tree and os.path.isdir(tree)
+            and not any(tree == system or tree.startswith(f'{system}/') for system in SYSTEM_TREES))
+
+
+def check_writable(tree):
+    """Refuses a tree the service could not be given writable, naming where a link leads when that is what could be given."""
+    if not usable_tree(tree):
+        real = os.path.realpath(tree)
+        hint = f'; name the directory it leads to, {real}' if real != tree and usable_tree(real) else ''
+        raise SystemExit(f'{tree} is not an existing directory named plainly, reached without a link and outside the system\'s own trees{hint}')
+
+
+def signing_in_account(name):
+    """
+    The account the service runs as, with its primary group and home. Refuses root, which the service never runs as, an
+    account the system does not know, and one a unit could not carry.
+    """
+    try:
+        entry = pwd.getpwnam(name)
+    except KeyError as unknown:
+        raise SystemExit(f'{name} is not an account on this computer') from unknown
+    if entry.pw_uid == 0:
+        raise SystemExit('The sync service never runs as root. Sign in from the account that uses it.')
+    group = grp.getgrgid(entry.pw_gid).gr_name
+    # systemd reads a name of digits alone as a numeric ID: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
+    if (not PLAIN_NAME.fullmatch(entry.pw_name) or not PLAIN_NAME.fullmatch(group) or not PLAIN_PATH.fullmatch(entry.pw_dir)
+            or entry.pw_name.isdigit() or group.isdigit()):
+        raise SystemExit(f'The account {entry.pw_name}, its group {group} or its home {entry.pw_dir} cannot be written into a unit as it stands')
+    return {'user': entry.pw_name, 'group': group, 'home': entry.pw_dir}
+
+
+def standard_trees(home):
+    """
+    The data folders of this home that exist and can be given to the service: each at the name the desktop's user-dirs.dirs
+    gives it, or its usual name where the file names none, taken where it really lies, since the unit binds a path the
+    service sees and a home or folder reached through a link has no such path. One that lies outside the home, or is the
+    home itself, is left out, saying so.
+    """
+    named = {}
+    config = pathlib.Path(home) / '.config' / 'user-dirs.dirs'
+    if not config.is_symlink() and config.is_file():
+        for line in config.read_text(errors='replace').splitlines():
+            found = re.fullmatch(r'XDG_([A-Z]+)_DIR="(.*)"', line.strip())
+            if found:
+                named[found[1]] = found[2].replace('$HOME', home).rstrip('/')
+    real_home = os.path.realpath(home)
+    trees = []
+    for tree in (named.get(key, f'{home}/{usual}') for key, usual in STANDARD_FOLDERS):
+        real = os.path.realpath(tree)
+        if real.startswith(f'{real_home}/') and usable_tree(real):
+            if real not in trees:
+                trees.append(real)
+        elif os.path.exists(tree):
+            why = f'as it lies at {real}' if not real.startswith(f'{real_home}/') else 'as its name holds a character a unit cannot carry'
+            print(f'{tree} is left out of the service\'s view, {why}; name a folder it may write in with --writable', file=sys.stderr)
+    return trees
+
+
+def read_drop_in(text):
+    """The account and the trees an earlier sign-in wrote into the drop-in, each tree unquoted as systemd reads it."""
+    lines = dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
+    trees = [quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|(\S+)', lines.get('BindPaths', ''))]
+    return lines.get('User'), trees
+
+
+def render_drop_in(account, trees):
+    """The drop-in's text: the account, the trees, a tree holding a space in double quotes, and the account's keys hidden."""
+    bound = ' '.join(f'"{tree}"' if ' ' in tree else tree for tree in trees)
+    return (f'[Service]\nUser={account["user"]}\nGroup={account["group"]}\nBindPaths={bound}\n'
+            f'InaccessiblePaths=-{account["home"]}/.ssh -{account["home"]}/.gnupg\n')
+
+
+def write_whole(path, data, mode):
+    """Writes a file root owns through a staged copy beside it renamed over it, so a reader sees the old file or the new one whole."""
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    staged = path.with_name(f'.{path.name}.new')
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
+    try:
+        with os.fdopen(descriptor, 'wb') as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        os.chmod(staged, mode)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def key_opens(run=subprocess.run):
+    return run(['systemd-creds', 'decrypt', f'--name={CREDENTIAL_NAME}', str(CREDENTIAL), '-'],
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
+
+
+def make_key(run=subprocess.run):
+    """Seals 32 random bytes as the store key, handed to systemd-creds through a pipe so the key never reaches the disk in clear."""
+    CREDENTIAL.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    staged = CREDENTIAL.with_name(f'.{CREDENTIAL.name}.new')
+    try:
+        run(['systemd-creds', 'encrypt', '--with-key=auto', '--tpm2-pcrs=', f'--name={CREDENTIAL_NAME}', '-', str(staged)],
+            input=os.urandom(32), check=True)
+        os.chmod(staged, 0o600)
+        os.replace(staged, CREDENTIAL)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def ensure_key(run=subprocess.run):
+    """Makes the key when it is missing; one that no longer opens is set aside with the session it opened, and replaced. Returns what was done."""
+    if not CREDENTIAL.exists():
+        make_key(run)
+        return 'made'
+    if key_opens(run):
+        return 'kept'
+    os.replace(CREDENTIAL, CREDENTIAL.with_name(f'{CREDENTIAL.name}.unopenable'))
+    if SESSION.exists():
+        os.replace(SESSION, SESSION.with_name(f'{SESSION.name}.unopenable'))
+    make_key(run)
+    return 'replaced'
+
+
+def main(argv=None, run=subprocess.run):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--account', required=True, help='the account that signs in and that the service runs as')
+    parser.add_argument('--writable', action='append', default=[], help='a folder outside the account\'s data folders that a root or a restore may lie in')
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0:
+        raise SystemExit('The setup changes the system; the launcher runs it through sudo.')
+
+    account = signing_in_account(args.account)
+    recorded_user, recorded = read_drop_in(DROP_IN.read_text()) if DROP_IN.exists() else (None, [])
+    if recorded_user is not None and recorded_user != account['user']:
+        raise SystemExit(f'This computer syncs as {recorded_user}. Sign in from that account.')
+    for tree in args.writable:
+        check_writable(tree)
+    kept = []
+    for tree in recorded:
+        if usable_tree(tree):
+            kept.append(tree)
+        else:
+            print(f'{tree} is no longer a folder the service can be given, so it is left out of its view', file=sys.stderr)
+    trees = list(dict.fromkeys([*standard_trees(account['home']), *kept, *args.writable]))
+
+    text = render_drop_in(account, trees)
+    changed = not DROP_IN.exists() or DROP_IN.read_text() != text
+    if changed:
+        write_whole(DROP_IN, text.encode(), 0o644)
+        run(['systemctl', 'daemon-reload'], check=True)
+    key = ensure_key(run)
+    if key == 'replaced':
+        print('The saved sign-in key could no longer be opened on this computer, so a new key was made and the sign-in starts afresh.', file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()

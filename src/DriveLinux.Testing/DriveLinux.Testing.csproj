@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Test support only: the synthetic remote replica that stands in for Proton until the live folder exists. -->
+  <PropertyGroup>
+    <AssemblyName>DriveLinux.Testing</AssemblyName>
+    <RootNamespace>DriveLinux.Testing</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <!-- The generated libc calls for mounts, links and raw names marshal through pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DriveLinux.Sync/DriveLinux.Sync.csproj" />
+  </ItemGroup>
+
+</Project>

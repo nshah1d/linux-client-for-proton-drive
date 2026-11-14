@@ -1,0 +1,65 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DriveLinux.App.ViewModels"
+             x:Class="DriveLinux.App.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24">
+    <StackPanel Margin="4" Spacing="8">
+      <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold" />
+
+      <!-- General, as the Windows client lays it out: each setting a title, its help line and a switch. -->
+      <TextBlock Text="General" FontWeight="SemiBold" Margin="0,24,0,0" />
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Text="Open on startup" />
+            <TextBlock Text="Open Linux Client for Proton Drive when you sign in to the desktop" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" IsChecked="{Binding OpenOnStartup}" OnContent="On" OffContent="Off" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- The service's bandwidth limits, both saved in one change. -->
+      <TextBlock Text="Transfer speed" FontWeight="SemiBold" Margin="0,24,0,0" />
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+              <TextBlock Text="Limit upload speed" />
+              <TextBlock Text="{x:Static vm:SettingsViewModel.Range}" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" />
+            </StackPanel>
+            <NumericUpDown Grid.Column="1" Value="{Binding UploadKb}" Minimum="256" Maximum="10485760" Increment="256" FormatString="0"
+                           Width="160" IsEnabled="{Binding LimitUpload}" VerticalAlignment="Center" />
+            <ToggleSwitch Grid.Column="2" IsChecked="{Binding LimitUpload}" OnContent="KB/s" OffContent="Off" VerticalAlignment="Center" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+              <TextBlock Text="Limit download speed" />
+              <TextBlock Text="{x:Static vm:SettingsViewModel.Range}" FontSize="12" Foreground="{DynamicResource Brush.SecondaryText}" />
+            </StackPanel>
+            <NumericUpDown Grid.Column="1" Value="{Binding DownloadKb}" Minimum="256" Maximum="10485760" Increment="256" FormatString="0"
+                           Width="160" IsEnabled="{Binding LimitDownload}" VerticalAlignment="Center" />
+            <ToggleSwitch Grid.Column="2" IsChecked="{Binding LimitDownload}" OnContent="KB/s" OffContent="Off" VerticalAlignment="Center" />
+          </Grid>
+          <Button Content="Save limits" Classes="accent" Command="{Binding SaveLimitsCommand}" HorizontalAlignment="Left" />
+        </StackPanel>
+      </Border>
+
+      <!-- The diagnostics export, which this client attaches where the Windows client sends a bug report. -->
+      <TextBlock Text="Diagnostics" FontWeight="SemiBold" Margin="0,24,0,0" />
+      <Border Background="{DynamicResource Brush.Ground}" CornerRadius="8" Padding="16" Margin="0,8,0,0">
+        <StackPanel Spacing="12">
+          <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}"
+                     Text="Save sync details in a file to attach to a bug report. Sign-in secrets are removed. Your files' contents and encryption keys aren't read." />
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button Content="Export diagnostics" Command="{Binding ExportDiagnosticsCommand}" />
+            <Button Content="Open folder" Command="{Binding OpenExportCommand}"
+                    IsVisible="{Binding ExportedTo, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+          <TextBlock Text="{Binding ExportedTo, StringFormat='Saved to {0}'}" TextWrapping="Wrap" FontSize="12"
+                     IsVisible="{Binding ExportedTo, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

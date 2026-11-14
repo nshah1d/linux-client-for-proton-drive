@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Client for Proton Drive
+Comment=Synchronise folders with Proton Drive
+Exec=/opt/drive-linux/drive-linux app
+Icon=proton-drive-linux
+Terminal=false
+Categories=Network;FileTransfer;
+StartupWMClass=DriveLinux.App

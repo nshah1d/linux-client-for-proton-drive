@@ -1,0 +1,54 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DriveLinux.App.ViewModels"
+             xmlns:views="using:DriveLinux.App.Views"
+             x:Class="DriveLinux.App.Views.SharedWithMeView"
+             x:DataType="vm:SharedWithMeViewModel">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24">
+    <StackPanel Margin="4">
+      <TextBlock Text="Shared with me" FontSize="20" FontWeight="SemiBold" />
+      <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}"
+                 Text="Sync folders from Shared with me to this computer." />
+
+      <!-- The shares, as the Windows client lists them by name, each with its Sync action or the reason it cannot be used. -->
+      <StackPanel IsVisible="{Binding HasShares}">
+        <Border BorderBrush="{DynamicResource Brush.Separator}" BorderThickness="0,0,0,1" Padding="0,0,0,10" Margin="0,24,0,0">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="Name" Margin="7,0,0,0" />
+            <TextBlock Grid.Column="1" Text="Sync" Margin="0,0,7,0" />
+          </Grid>
+        </Border>
+        <ItemsControl ItemsSource="{Binding Shares}" Margin="0,5,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:SharedChoice">
+              <Grid ColumnDefinitions="32,*,Auto" MinHeight="44">
+                <PathIcon Grid.Column="0" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource Brush.Text}"
+                          Data="{Binding Source='Icon.Fluent.Folder', Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+                <StackPanel Grid.Column="1" Margin="7,6,0,6" VerticalAlignment="Center" Spacing="2">
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Reason}" IsVisible="{Binding !Usable}" FontSize="12" TextWrapping="Wrap"
+                             Foreground="{DynamicResource Brush.SecondaryText}" />
+                </StackPanel>
+                <Button Grid.Column="2" Content="Sync" Margin="15,0,0,0" VerticalAlignment="Center"
+                        IsVisible="{Binding Usable}" Click="OnSync" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <!-- Proton's own wording when the shares could not be read, with the service's reason beneath. -->
+      <StackPanel IsVisible="{Binding Failure, Converter={x:Static ObjectConverters.IsNotNull}}" HorizontalAlignment="Center" Margin="0,60,0,0">
+        <TextBlock Text="Couldn't load shared folders" FontSize="20" HorizontalAlignment="Center" />
+        <TextBlock Text="{Binding Failure}" Margin="0,8,0,0" TextWrapping="Wrap" TextAlignment="Center"
+                   Foreground="{DynamicResource Brush.SecondaryText}" HorizontalAlignment="Center" />
+      </StackPanel>
+
+      <StackPanel IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center" Margin="0,60,0,0">
+        <TextBlock Text="Nothing shared yet" FontSize="20" HorizontalAlignment="Center" />
+        <TextBlock Text="Files and folders shared with you will appear here" Margin="0,8,0,0"
+                   Foreground="{DynamicResource Brush.SecondaryText}" HorizontalAlignment="Center" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

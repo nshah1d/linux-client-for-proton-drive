@@ -1,0 +1,86 @@
+# Linux Client for Proton Drive Architecture
+
+Linux Client for Proton Drive synchronises existing local folders with a personal Proton Drive account. Ordinary files remain fully present on disk, without a virtual drive or on-demand provider. v1 targets amd64 systems (x86_64: 64-bit Intel or AMD) running Ubuntu 24.04 or Debian 12 onwards, with local ext4 sync folders.
+
+The kernel must provide never-reused mount identities, available in Linux 6.8 or an equivalent backport. Without them the client refuses the root. See [ConfinedRoot.OpenRegisteredRoot](../src/DriveLinux.Local/ConfinedRoot.cs) and [statx(2)](https://man7.org/linux/man-pages/man2/statx.2.html).
+
+Proton Docs and Sheets appear as empty `.protondoc` and `.protonsheet` placeholder files, not offline document exports. Content written into them stays local and is refused for upload. See [RemoteFileSystemClient.CreateRevisionAsync](../src/DriveLinux.Service/Remote/RemoteFileSystemClient.cs).
+
+## Components
+
+The desktop app and service are separate processes. Closing the app leaves synchronisation running. One service holds one Proton account and several registered folders, called roots in the code.
+
+| Component | Responsibility |
+| --- | --- |
+| [DriveLinux.App](../src/DriveLinux.App/) | Avalonia desktop interface, activity, folder choices, account details, settings and tray |
+| [DriveLinux.Service](../src/DriveLinux.Service/) | Browser sign-in, Proton SDK connection, local control socket and scheduling |
+| [DriveLinux.Sync](../src/DriveLinux.Sync/) | Root registry, operations, recovery decisions and a host for Proton's generic synchronisation engine |
+| [DriveLinux.Local](../src/DriveLinux.Local/) | Linux filesystem access, change watching, complete download publication and kept copies |
+
+The app and commands share one local JSON interface. The app never loads Proton's cryptography. [Serve.RunAsync](../src/DriveLinux.Service/Remote/Serve.cs) joins the service components; [SyncDriver.Assemble](../src/DriveLinux.Sync/SyncDriver.cs) puts the client's checks around the engine's interfaces. [Proton engine and SDK](PROTON_ENGINE_AND_SDK.md) describes those adaptations.
+
+## Synchronisation flow
+
+A root pairs local storage with one Proton folder by identity. Registration refuses overlapping mappings. Adding or removing a root produces a plan and rechecks it at confirmation; removal leaves both folders' files in place. See [SyncDriver.RootAdmissions.cs](../src/DriveLinux.Sync/SyncDriver.RootAdmissions.cs), `PlanAddRootAsync` and `AdmitRemoveRootAsync`.
+
+Local events and Proton's change feed enter separate engine adapters. The engine compares recorded state and requests file operations; the client applies exclusions, storage checks and recovery around them. Downloads finish in a temporary file before publication, keeping incomplete content out of the destination. See [EngineHost.RunUntilQuiescentAsync](../src/DriveLinux.Sync/EngineHost.cs) and [LocalDestinationRevision.cs](../src/DriveLinux.Local/LocalDestinationRevision.cs).
+
+## Progress, verification and failure
+
+Roots have separate schedules and can progress concurrently. Local changes prompt work; remote checks continue between changes, failures back off, and background listing slows under machine pressure. [ServiceHost.cs](../src/DriveLinux.Service/ServiceHost.cs), `RunAsync`, owns scheduling.
+
+Periodic scans of entire local folders find changes missed by notifications. A paced [remote verifier](../src/DriveLinux.Sync/RemoteVerifier.cs) checks beyond Proton's feed and returns confirmed differences to the engine. A manual full check can delay that root's local detection while the remote traversal runs.
+
+Status describes the latest completed pass and identifies one still running. Up-to-date status does not mean every item is supported or background verification has complete coverage. A verifier problem can leave ordinary sync running. [ActivityViewModel.cs](../src/DriveLinux.App/ViewModels/ActivityViewModel.cs) shows issues, conflicts, kept copies and excluded or unsupported items separately.
+
+Missing or replaced storage stops the root. A directory the client cannot read faithfully keeps its previous listing, preventing omissions from becoming deletions. Links, special files, hard-linked files and nested mounts are outside supported coverage. Registration checks available directory watches and estimated memory capacity. See [LinuxFileSystemClient.ReadChildren](../src/DriveLinux.Local/LinuxFileSystemClient.cs) and `RefuseBeyondItsLimits` in the root-admission code.
+
+## Conflicts and recovery
+
+Competing edits retain a separately synchronising conflict copy. Confirmed remote deletions preserve unique local changes before applying the deletion. Client-managed local removals use a kept-copy area; remote removals use Proton Trash. Kept copies are excluded from sync and share the root's disk. See [DeletionGuard.cs](../src/DriveLinux.Sync/DeletionGuard.cs) and [RecoveryActions.cs](../src/DriveLinux.Local/RecoveryActions.cs) for explicit export, restore and discard operations.
+
+Remote attempts and download receipts survive restarts. Lost upload answers are checked before retrying. Control changes carry an idempotency key; acceptance alone is not completion. Pauses allow transfers already under way to finish. See [AttemptGuard.cs](../src/DriveLinux.Sync/AttemptGuard.cs), [LocalCommitReceipts.cs](../src/DriveLinux.Sync/LocalCommitReceipts.cs) and [DriverControl.cs](../src/DriveLinux.Service/Control/DriverControl.cs).
+
+Synchronisation propagates edits and deletions and cannot replace an independent backup. The security boundaries and remaining concurrent-change limits are described in [Security](../SECURITY.md).
+
+## Runtime and saved state
+
+The launcher uses the bundled runtime under `/opt/drive-linux`. First sign-in runs setup through `sudo` to record the Linux account and writable folders in `/etc/systemd/system/drive-linux.service.d/account.conf` and prepare the sealed store key. The static unit requires that drop-in and a stored session. See [drive-linux-setup](../src/DriveLinux.Service/Deploy/drive-linux-setup), `main`, and [drive-linux.service](../src/DriveLinux.Service/Deploy/drive-linux.service).
+
+Service data lives under `/var/lib/drive-linux`. The session store retains account secrets; the encrypted Drive cache is disposable. The `sync` directory holds the root registry and operation journal, plus per-root engine state, content baselines and verifier progress. Those stores are not interchangeable caches. See [SessionSecrets.cs](../src/DriveLinux.Service/Sessions/SessionSecrets.cs) and [SyncDriver.Assemble](../src/DriveLinux.Sync/SyncDriver.cs).
+
+## Build and verification
+
+[build.py](../build/build.py), `prepare_vendor`, fetches Proton's three archives by commit from GitHub's API and checks their hashes and extracted Git trees. [Pins](../build/pins.json) also bind the toolchains, the patches and the packed cryptography package, and [locks](../locks/) bind every other package. A receipt identifies the build's inputs and outputs.
+
+From the repository root, `python3 build/build.py` builds into `~/.cache/proton-drive-linux-build/`, leaving the `.deb` and `receipt.json` there. The build checks Microsoft's runtime channel before compiling: a newer security release or an unreadable channel stops it unless `--accept-runtime <pinned version>` explicitly accepts the pinned runtime. See `check_runtime_channel` in [build.py](../build/build.py).
+
+`python3 build/build.py --test` runs the build's Python tests and the App, Local, Service and Sync test projects. Tests require `acl` and unprivileged user namespaces, with mount namespaces for filesystem cases. `require_isolation` refuses a tested build before compilation if the host forbids them. Ubuntu's AppArmor restriction can be lifted until reboot with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`; this reduces host-wide protection, so use a suitable test machine.
+
+Driver tests use real directories and a synthetic remote. The separate [negative controls](../build/negative_controls.py) insert defects into the build copy and require tests to reject them; they are not part of `--test`. Optional mount and scale cases require separate fixtures. Installation belongs in [Deployment](DEPLOYMENT.md).
+
+## Release workflow
+
+An SSH-signed tag named `v<version>` triggers [release.yml](../.github/workflows/release.yml). [verify_tag.py](../build/verify_tag.py), `check`, admits it only in the repository named by [release-trust.json](../.github/release-trust.json), at the package's version and with a signature from an allowed signer within its validity window. The trust root names the repository, signer workflow and permitted keys. An empty signer list refuses every release tag.
+
+The workflow builds through `build.py` on GitHub's `ubuntu-24.04` runner, attests the `.deb` and receipt, then publishes the release. A fork uses the same mechanism after replacing the trust root with its own repository, workflow and signer. Each release page carries the `.deb`, `receipt.json` binding build inputs and output digests, `attestation.sigstore.json`, Proton's three pinned source archives and the cryptography patch, alongside GitHub's source archives of the tag.
+
+The downloaded package verifies with `gh attestation verify proton-drive-linux_1.0.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive`; adding `--bundle attestation.sigstore.json` uses the accompanying downloaded bundle. Two builds of the same tree differ in bytes, because Proton's SDK generates its logging members in a varying order, so the receipt binds the bytes of the build it describes.
+
+---
+
+<div align="center">
+<br>
+
+**_Architected by Nauman Shahid_**
+
+<br>
+
+[![Portfolio](https://img.shields.io/badge/Portfolio-nauman.cc-000000?style=for-the-badge&logo=googlechrome&logoColor=white)](https://www.nauman.cc)
+[![GitHub](https://img.shields.io/badge/GitHub-nshah1d-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/nshah1d)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Connect-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/nshah1d/)
+
+</div>
+<br>
+
+Licensed under the [GNU General Public License v3.0](../LICENSE).

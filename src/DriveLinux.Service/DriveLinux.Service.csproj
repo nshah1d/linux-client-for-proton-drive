@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>DriveLinux.Service</AssemblyName>
+    <RootNamespace>DriveLinux.Service</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DriveLinux.Service.Tests" />
+  </ItemGroup>
+
+  <!-- The service ships what it runs: referenced projects' XML documentation and the crypto package's static archive stay
+       out of its output, and debug symbols stay in it, so a failure's stack trace in the journal names its file and line. -->
+  <PropertyGroup>
+    <AllowedReferenceRelatedFileExtensions>.pdb</AllowedReferenceRelatedFileExtensions>
+  </PropertyGroup>
+
+  <Target Name="LeaveOutStaticArchives" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.a'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The client's native library, compiled by build.py before the solution builds, ships beside the service and flows
+       to every project that references it, so the tests run with the library the service runs with. It gives every
+       thread an alternate signal stack large enough for the runtime's suspension handler once Proton's cryptography
+       has loaded; a build without it fails here rather than shipping a service that can die mid-operation. -->
+  <ItemGroup>
+    <None Include="../native/out/libdrivelinux_altstack.so" Link="libdrivelinux_altstack.so" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The unit, the launcher, the setup the first sign-in runs, the menu entry, the icon and the TLS configuration ship
+       with the build, so the receipt binds them with every other output. -->
+  <ItemGroup>
+    <None Include="Deploy/drive-linux.service" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Deploy/drive-linux" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Deploy/drive-linux-setup" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Deploy/proton-drive-linux.desktop" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Deploy/proton-drive-linux.svg" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Deploy/openssl.cnf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DriveLinux.Sync/DriveLinux.Sync.csproj" />
+    <ProjectReference Include="$(VendorRoot)windows-drive/sync/cs/src/Proton.Drive.Sdk.Sync.DataAccess/Proton.Drive.Sdk.Sync.DataAccess.csproj" />
+    <ProjectReference Include="$(VendorRoot)sdk/incubating/account/cs/src/Proton.Drive.Sdk.Account/Proton.Drive.Sdk.Account.csproj" />
+  </ItemGroup>
+
+</Project>

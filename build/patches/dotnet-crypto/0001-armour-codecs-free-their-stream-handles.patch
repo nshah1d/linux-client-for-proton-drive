@@ -1,0 +1,28 @@
+--- a/src/dotnet/Pgp/PgpArmorDecoder.cs
++++ b/src/dotnet/Pgp/PgpArmorDecoder.cs
+@@ -37,10 +37,9 @@
+ 
+             Decode(message, outputWriter);
+         }
+-        catch
++        finally
+         {
+             outputStreamHandle.Free();
+-            throw;
+         }
+     }
+ 
+--- a/src/dotnet/Pgp/PgpArmorEncoder.cs
++++ b/src/dotnet/Pgp/PgpArmorEncoder.cs
+@@ -37,10 +37,9 @@
+ 
+             Encode(message, blockType, outputWriter);
+         }
+-        catch
++        finally
+         {
+             outputStreamHandle.Free();
+-            throw;
+         }
+     }
+ 

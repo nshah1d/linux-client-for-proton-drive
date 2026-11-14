@@ -1,0 +1,23 @@
+<Solution>
+  <Project Path="DriveLinux.Service/DriveLinux.Service.csproj" />
+  <Project Path="DriveLinux.Local/DriveLinux.Local.csproj" />
+  <Project Path="DriveLinux.Sync/DriveLinux.Sync.csproj" />
+  <Project Path="DriveLinux.Testing/DriveLinux.Testing.csproj" />
+  <Project Path="DriveLinux.Local.Tests/DriveLinux.Local.Tests.csproj" />
+  <Project Path="DriveLinux.Sync.Tests/DriveLinux.Sync.Tests.csproj" />
+  <Project Path="DriveLinux.Service.Tests/DriveLinux.Service.Tests.csproj" />
+  <Project Path="DriveLinux.App/DriveLinux.App.csproj" />
+  <Project Path="DriveLinux.App.Tests/DriveLinux.App.Tests.csproj" />
+  <!-- Reused projects are listed so the solution's configuration reaches them; a project reached only through a
+       reference builds in its own default configuration. -->
+  <Folder Name="/reused/">
+    <Project Path="../vendor/windows-drive/sync/cs/src/Proton.Drive.Shared/Proton.Drive.Shared.csproj" />
+    <Project Path="../vendor/windows-drive/sync/cs/src/Proton.Drive.Sdk.Sync.Shared/Proton.Drive.Sdk.Sync.Shared.csproj" />
+    <Project Path="../vendor/windows-drive/sync/cs/src/Proton.Drive.Sdk.Sync.Engine/Proton.Drive.Sdk.Sync.Engine.csproj" />
+    <Project Path="../vendor/windows-drive/sync/cs/src/Proton.Drive.Sdk.Sync.Adapter/Proton.Drive.Sdk.Sync.Adapter.csproj" />
+    <Project Path="../vendor/windows-drive/sync/cs/src/Proton.Drive.Sdk.Sync.DataAccess/Proton.Drive.Sdk.Sync.DataAccess.csproj" />
+    <Project Path="../vendor/sdk/client/cs/src/Proton.Sdk/Proton.Sdk.csproj" />
+    <Project Path="../vendor/sdk/client/cs/src/Proton.Drive.Sdk/Proton.Drive.Sdk.csproj" />
+    <Project Path="../vendor/sdk/incubating/account/cs/src/Proton.Drive.Sdk.Account/Proton.Drive.Sdk.Account.csproj" />
+  </Folder>
+</Solution>

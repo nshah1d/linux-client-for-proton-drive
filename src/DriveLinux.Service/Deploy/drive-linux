@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# The app's launcher, installed by the package at /opt/drive-linux/drive-linux. `app` opens the desktop app on the
+# installation's own runtime as the calling user; `call` sends one request to the running service's socket. `sign-in`
+# first has the setup, run as root through sudo, set the machine up for the calling account: the account's drop-in for the
+# unit, the trees it may write and the sealed store key. Every session command then runs as a transient system unit under
+# the account, trees and hidden keys that drop-in names, to which systemd decrypts the store key, confined as the service
+# is, with the state directory private to it. Every process it starts for the service preloads libdrivelinux_altstack.so,
+# as the service does; the desktop app never loads Proton's cryptography and runs without it.
+set -euo pipefail
+install=/opt/drive-linux
+account=/etc/systemd/system/drive-linux.service.d/account.conf
+usage="usage: drive-linux app | sign-in [--hold] [--writable <folder>]... | session-check | call <operation> [<arguments>] [--key <key>]"
+# The desktop app runs as the calling user on the installation's runtime and reaches the service only through its socket;
+# whatever its caller preloads is cleared, since the app never loads Proton's cryptography.
+if [ "${1:-}" = app ]; then
+    shift
+    exec env -u LD_PRELOAD DOTNET_ROOT="$install/runtime" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 \
+    "$install/runtime/dotnet" "$install/desktop/DriveLinux.App.dll" "$@"
+fi
+# A control request goes to the running service's socket as this user; no unit is started for it.
+if [ "${1:-}" = call ]; then
+    shift
+    exec env DOTNET_ROOT="$install/runtime" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 LD_PRELOAD="$install/service/libdrivelinux_altstack.so" \
+    "$install/runtime/dotnet" "$install/service/DriveLinux.Service.dll" call /run/drive-linux/control.sock "$@"
+fi
+case "${1:-}" in
+    sign-in | session-check) command=$1; shift ;;
+    *) echo "$usage" >&2; exit 2 ;;
+esac
+hold=no
+setup=()
+while [ "$#" -gt 0 ]; do
+    case "$command $1" in
+        "sign-in --hold") hold=yes; shift ;;
+        "sign-in --writable") [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; setup+=(--writable "$2"); shift 2 ;;
+        *) echo "$usage" >&2; exit 2 ;;
+    esac
+done
+# The setup's refusals, such as an account other than the one this machine runs the service as or a folder the service
+# could not be given, come before anything is stopped.
+if [ "$command" = sign-in ]; then
+    sudo "$install/service/Deploy/drive-linux-setup" --account "$(id -un)" "${setup[@]}"
+fi
+if [ ! -r "$account" ]; then
+    echo "This computer isn't set up for sync yet. Run drive-linux sign-in first." >&2
+    exit 2
+fi
+# The drop-in holds the lines the setup wrote, each value already in the form systemd reads, so each is handed to the
+# transient unit unchanged.
+user='' group='' trees='' hidden=''
+while IFS= read -r line; do
+    case $line in
+        User=*) user=${line#User=} ;;
+        Group=*) group=${line#Group=} ;;
+        BindPaths=*) trees=${line#BindPaths=} ;;
+        InaccessiblePaths=*) hidden=${line#InaccessiblePaths=} ;;
+    esac
+done < "$account"
+if [ -z "$user" ] || [ -z "$group" ]; then
+    echo "$account names no account. Run drive-linux sign-in again." >&2
+    exit 2
+fi
+# A unit given a pseudo-terminal writes to it, and systemd relays that to wherever the launcher's own output goes, a file
+# included, so the unit would take a redirected launcher for a person at a terminal and show the sign-in address, which
+# carries a key, into the file. The pseudo-terminal is given only when the launcher's input and output are terminals;
+# otherwise the unit is handed the launcher's own streams and sees them for what they are.
+if [ -t 0 ] && [ -t 1 ]; then
+    attach=--pty
+else
+    attach=--pipe
+fi
+# Every session command runs as one transient unit, confined as the service is, holding the unit's credential alone, and
+# bounded in memory, tasks and descriptors at the service unit's own ceilings.
+run=(sudo systemd-run --quiet "$attach" --wait --collect --uid="$user" --gid="$group" \
+    --unit="drive-linux-$command" \
+    -p MemoryHigh=50% -p MemoryMax=75% -p TasksMax=256 -p LimitNOFILE=4096 \
+    -p StateDirectory=drive-linux -p StateDirectoryMode=0700 \
+    -p LoadCredentialEncrypted=drive-linux-store-key:/etc/credstore.encrypted/drive-linux.cred \
+    -p UMask=0077 -p LimitCORE=0 -p NoNewPrivileges=yes -p PrivateTmp=yes -p PrivateDevices=yes \
+    -p ProtectSystem=strict -p ProtectHome=tmpfs -p "BindPaths=$trees" -p "InaccessiblePaths=$hidden" \
+    -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes -p ProtectControlGroups=yes \
+    -p ProtectClock=yes -p ProtectHostname=yes -p ProtectProc=invisible -p RestrictNamespaces=yes -p RestrictRealtime=yes \
+    -p LockPersonality=yes -p RemoveIPC=yes -p KeyringMode=private -p CapabilityBoundingSet= \
+    -p AmbientCapabilities= -p SystemCallArchitectures=native -p SystemCallFilter=@system-service -p SystemCallErrorNumber=EPERM \
+    -p "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
+    -E DOTNET_ROOT="$install/runtime" -E DOTNET_CLI_TELEMETRY_OPTOUT=1 -E DOTNET_NOLOGO=1 -E OPENSSL_CONF="$install/service/Deploy/openssl.cnf" \
+    -E LD_PRELOAD="$install/service/libdrivelinux_altstack.so" \
+    "$install/runtime/dotnet" "$install/service/DriveLinux.Service.dll" "$command" --state /var/lib/drive-linux --account proton)
+# sign-in is refused while the service holds the state directory, so it stops a running unit before the command. The
+# unit is started as soon as the command returns, before --hold waits for Enter, so a window closed without Enter
+# never leaves the service stopped: a unit this stopped is started again, and so is an enabled unit, whose own
+# condition keeps it stopped while no session is stored, so a sign-in that stored a session, or found one stored
+# already, brings the service up. An interrupted command, or one ended by the hang-up of a closed window, still starts a
+# unit it stopped, because bash runs the exit trap when such a signal ends it. --hold keeps the terminal the app opens
+# readable until Enter is pressed.
+if [ "$command" = sign-in ]; then
+    running=no
+    if systemctl is-active --quiet drive-linux.service; then
+        running=yes
+    fi
+    trap 'status=$?; [ "$running" = no ] || sudo systemctl start drive-linux.service; exit "$status"' EXIT
+    if [ "$running" = yes ]; then
+        sudo systemctl stop drive-linux.service
+    fi
+    set +e
+    "${run[@]}"
+    status=$?
+    set -e
+    if [ "$running" = yes ] || systemctl is-enabled --quiet drive-linux.service; then
+        sudo systemctl start drive-linux.service || echo "The sync service couldn't start. Run systemctl status drive-linux.service to see why." >&2
+        running=no
+    fi
+    if [ "$hold" = yes ]; then
+        read -r _ || true
+    fi
+    exit "$status"
+fi
+exec "${run[@]}"

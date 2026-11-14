@@ -1,0 +1,207 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DriveLinux.App.ViewModels"
+             xmlns:views="using:DriveLinux.App.Views"
+             x:Class="DriveLinux.App.Views.ActivityView"
+             x:DataType="vm:ActivityViewModel">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24">
+    <StackPanel Margin="4">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Grid.Column="0">
+          <TextBlock Text="Activity" FontSize="20" FontWeight="SemiBold" />
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,10,0,0">
+            <PathIcon Width="16" Height="16" VerticalAlignment="Center"
+                      Data="{Binding StatusIconKey, Converter={x:Static views:ResourceKeyConverter.Instance}}"
+                      Foreground="{Binding StatusBrushKey, Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+            <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding PausedUntil}" VerticalAlignment="Center" Foreground="{DynamicResource Brush.SecondaryText}"
+                       IsVisible="{Binding PausedUntil, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Text="{Binding LastSynced}" VerticalAlignment="Center" Foreground="{DynamicResource Brush.SecondaryText}"
+                       IsVisible="{Binding LastSynced, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+          <TextBlock Text="{Binding StatusReason}" Margin="22,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Brush.SecondaryText}"
+                     IsVisible="{Binding StatusReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+          <Button Content="Resume sync" Command="{Binding ResumeCommand}" IsVisible="{Binding EveryRootPaused}" />
+          <Button Content="Pause sync" IsVisible="{Binding ShowPauseButton}">
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="Pause sync" ItemsSource="{Binding PauseOptions}">
+                  <MenuItem.ItemContainerTheme>
+                    <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="vm:FolderPause">
+                      <Setter Property="Header" Value="{Binding Label}" />
+                      <Setter Property="Command" Value="{Binding Command}" />
+                    </ControlTheme>
+                  </MenuItem.ItemContainerTheme>
+                </MenuItem>
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- The items under way first, then the most recently finished, as the Windows client's columns lay them out. -->
+      <StackPanel IsVisible="{Binding HasItems}" Margin="0,24,0,0">
+        <Border BorderBrush="{DynamicResource Brush.Separator}" BorderThickness="0,0,0,1" Padding="0,0,0,10">
+          <Grid ColumnDefinitions="*,150,90,110">
+            <TextBlock Text="Name" Margin="44,0,0,0" />
+            <TextBlock Grid.Column="1" Text="Folder" />
+            <TextBlock Grid.Column="2" Text="Size" />
+            <TextBlock Grid.Column="3" Text="Synced" />
+          </Grid>
+        </Border>
+        <ItemsControl ItemsSource="{Binding Items}" Margin="0,5,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ActivityItem">
+              <Grid ColumnDefinitions="*,150,90,110" MinHeight="32" ToolTip.Tip="{Binding TypeText}">
+                <Grid ColumnDefinitions="Auto,Auto,*" VerticalAlignment="Center" Margin="0,0,8,0">
+                  <PathIcon Width="14" Height="14" Margin="0,0,6,0" Foreground="{DynamicResource Brush.SecondaryText}"
+                            Data="{Binding DirectionIconKey, Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+                  <PathIcon Grid.Column="1" Width="14" Height="14" Margin="0,0,6,0"
+                            Data="{Binding IconKey, Converter={x:Static views:ResourceKeyConverter.Instance}}"
+                            Foreground="{Binding BrushKey, Converter={x:Static views:ResourceKeyConverter.Instance}}" />
+                  <TextBlock Grid.Column="2" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                </Grid>
+                <TextBlock Grid.Column="1" Text="{Binding Folder}" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource Brush.SecondaryText}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding SizeText}" Foreground="{DynamicResource Brush.SecondaryText}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{Binding WhereText}" Foreground="{DynamicResource Brush.SecondaryText}" VerticalAlignment="Center" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <!-- The failing items listed apart, each with the service's own account, and the offer to read a folder again. -->
+      <StackPanel IsVisible="{Binding HasIssues}" Margin="0,24,0,0">
+        <TextBlock Text="{Binding IssuesHeading}" FontWeight="SemiBold" />
+        <ItemsControl ItemsSource="{Binding Issues}" Margin="0,10,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:IssueRow">
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" Margin="0,0,0,12" ToolTip.Tip="{Binding Path}">
+                <PathIcon Grid.RowSpan="3" Width="14" Height="14" Margin="0,3,8,0" VerticalAlignment="Top" Data="{StaticResource Icon.Status.Error}" Foreground="{DynamicResource Brush.Negative}" />
+                <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding Where}" FontSize="12" TextTrimming="PathSegmentEllipsis"
+                           Foreground="{DynamicResource Brush.SecondaryText}" />
+                <TextBlock Grid.Column="1" Grid.Row="2" Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
+                           Foreground="{DynamicResource Brush.SecondaryText}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl ItemsSource="{Binding Retries}" Margin="0,10,0,0">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ReadAgain">
+              <Button Content="Check folder again" Command="{Binding Command}" Margin="0,0,8,8"
+                      ToolTip.Tip="Check all files in this folder against Proton Drive and sync again" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <!-- The conflicts waiting for a decision, each naming both versions and the actions the service accepts. -->
+      <StackPanel IsVisible="{Binding HasConflicts}" Margin="0,24,0,0">
+        <TextBlock Text="{Binding ConflictsHeading}" FontWeight="SemiBold" />
+        <ItemsControl ItemsSource="{Binding Conflicts}" Margin="0,10,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ConflictRow">
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,0,0,16">
+                <PathIcon Grid.RowSpan="6" Width="14" Height="14" Margin="0,3,8,0" VerticalAlignment="Top" Data="{StaticResource Icon.Status.Warning}" Foreground="{DynamicResource Brush.Warning}" />
+                <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding OriginalPath}" />
+                <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding Where}" FontSize="12" TextTrimming="PathSegmentEllipsis"
+                           Foreground="{DynamicResource Brush.SecondaryText}" />
+                <TextBlock Grid.Column="1" Grid.Row="2" Text="{Binding Explanation}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+                <TextBlock Grid.Column="1" Grid.Row="3" Text="{Binding KeptText}" FontSize="12" TextTrimming="PathSegmentEllipsis"
+                           Foreground="{DynamicResource Brush.SecondaryText}" ToolTip.Tip="{Binding KeptPath}" Margin="0,2,0,0" />
+                <TextBlock Grid.Column="1" Grid.Row="4" Text="{Binding Digests}" FontSize="12" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource Brush.SecondaryText}" />
+                <WrapPanel Grid.Column="1" Grid.Row="5" Margin="0,6,0,0">
+                  <Button Content="Restore kept copy" Command="{Binding RestoreCommand}" IsVisible="{Binding OffersRestore}" Margin="0,0,8,6" />
+                  <Button Content="Keep both" Command="{Binding KeepBothCommand}" IsVisible="{Binding OffersKeepBoth}" Margin="0,0,8,6" />
+                  <Button Content="Export kept copy" IsVisible="{Binding OffersExport}" Click="OnExportConflict" Margin="0,0,8,6" />
+                  <Button Content="Discard kept copy" Command="{Binding DiscardCommand}" IsVisible="{Binding OffersDiscard}" Margin="0,0,8,6" />
+                </WrapPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <!-- The recovery area: what each root still keeps, copied out or discarded for good. -->
+      <StackPanel IsVisible="{Binding HasRecovery}" Margin="0,24,0,0">
+        <TextBlock Text="{Binding RecoveryHeading}" FontWeight="SemiBold" />
+        <ItemsControl ItemsSource="{Binding Recovery}" Margin="0,10,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:RecoveryRow">
+              <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" MinHeight="40" Margin="0,0,0,10" ToolTip.Tip="{Binding OriginalPath}">
+                <PathIcon Grid.RowSpan="2" Width="16" Height="16" Margin="0,2,8,0" VerticalAlignment="Top" Foreground="{DynamicResource Brush.Text}"
+                          Data="{StaticResource Icon.Fluent.Folder}" />
+                <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding DetailText}" FontSize="12" TextTrimming="PathSegmentEllipsis"
+                           Foreground="{DynamicResource Brush.SecondaryText}" />
+                <StackPanel Grid.Column="2" Grid.RowSpan="2" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                  <Button Content="Export kept copy" Click="OnExportRecovery" />
+                  <Button Content="Discard kept copy" Command="{Binding DiscardCommand}" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <!-- The items each folder does not synchronise, apart from the failures, folded under each reason with its count. -->
+      <StackPanel IsVisible="{Binding HasCoverage}" Margin="0,24,0,0">
+        <TextBlock Text="{Binding CoverageHeading}" FontWeight="SemiBold" />
+        <ItemsControl ItemsSource="{Binding CoverageGroups}" Margin="0,10,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:CoverageGroup">
+              <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,0,6">
+                <Expander.Header>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <PathIcon Width="14" Height="14" VerticalAlignment="Center" Data="{StaticResource Icon.InfoCircle}" Foreground="{DynamicResource Brush.SecondaryText}" />
+                    <TextBlock Text="{Binding Heading}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Expander.Header>
+                <ItemsControl ItemsSource="{Binding Rows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CoverageRow">
+                      <TextBlock Text="{Binding Shown}" MinHeight="24" Padding="0,3" TextTrimming="PathSegmentEllipsis" ToolTip.Tip="{Binding Shown}"
+                                 Foreground="{DynamicResource Brush.SecondaryText}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Expander>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <!-- The Windows client's placeholders: nothing yet, paused, and the service not answering. -->
+      <StackPanel IsVisible="{Binding ShowStopped}" HorizontalAlignment="Center" Margin="0,60,0,0">
+        <TextBlock Text="Sync service isn't responding" FontSize="20" HorizontalAlignment="Center" />
+      </StackPanel>
+      <StackPanel IsVisible="{Binding ShowPaused}" HorizontalAlignment="Center" Margin="0,60,0,0">
+        <TextBlock Text="Sync is paused" FontSize="20" HorizontalAlignment="Center" />
+        <TextBlock Text="Select &quot;Resume sync&quot; to continue" Margin="0,8,0,0"
+                   Foreground="{DynamicResource Brush.SecondaryText}" HorizontalAlignment="Center" />
+      </StackPanel>
+      <StackPanel IsVisible="{Binding ShowIdle}" HorizontalAlignment="Center" Margin="0,60,0,0">
+        <TextBlock Text="Ready to sync" FontSize="20" HorizontalAlignment="Center" />
+        <TextBlock Text="File and folder activity will appear here" Margin="0,8,0,0"
+                   Foreground="{DynamicResource Brush.SecondaryText}" HorizontalAlignment="Center" />
+      </StackPanel>
+      <StackPanel IsVisible="{Binding ShowQuiet}" HorizontalAlignment="Center" Margin="0,60,0,0">
+        <TextBlock Text="Nothing is transferring right now" FontSize="20" HorizontalAlignment="Center" />
+        <TextBlock Text="File and folder activity will appear here" Margin="0,8,0,0"
+                   Foreground="{DynamicResource Brush.SecondaryText}" HorizontalAlignment="Center" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
