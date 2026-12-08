@@ -12,7 +12,7 @@ An independent, unofficial Linux client for Proton Drive. This project is not af
 
 The client keeps selected existing folders in continuous two-way sync with a personal Proton Drive account. Ordinary files remain available locally. A background system service does the work; the desktop app shows activity and provides control.
 
-[Proton's published command-line client](https://github.com/ProtonDriveApps/sdk/blob/8ffae007b0fbb8bcef53514719d6f093bb32dcf9/cli/README.md) provides command-driven transfers and scripting. This client monitors registered folders and carries later edits, moves and deletions between the computer and Proton Drive automatically. Synchronisation propagates deletions too: keep an independent backup.
+[Proton's published command-line client](https://github.com/ProtonDriveApps/sdk/blob/99a87d6637885d27b03a9bb11d2ecede29653bda/cli/README.md) provides command-driven transfers and scripting. This client monitors registered folders and carries later edits, moves and deletions between the computer and Proton Drive automatically. Synchronisation propagates deletions too: keep an independent backup.
 
 ---
 
@@ -20,6 +20,8 @@ The client keeps selected existing folders in continuous two-way sync with a per
 
 - Synchronises local ext4 folders with a destination in My files or a usable shared folder.
 - Keeps ordinary files fully local, with uploads, downloads, moves and renames handled in the background.
+- Sends eligible small files and revisions with their metadata in one upload request; larger files use the existing streamed route.
+- Checks a stored session again after Proton refuses its refresh and resumes synchronisation if Proton later accepts it. Signing out stops this recovery.
 - Retains conflict copies and local kept copies, with explicit recovery decisions.
 - Shows sync issues and items outside supported coverage instead of presenting them as successfully synchronised.
 - Provides per-folder pauses and exclusions, account-wide transfer limits and optional desktop autostart.
@@ -48,16 +50,16 @@ Building from source needs amd64, Python 3.11 or later, `build-essential`, `git`
 
 ## Quick Start
 
-Download `proton-drive-linux_1.0.0_amd64.deb` from the project's [release page](https://github.com/nshah1d/linux-client-for-proton-drive/releases). Verify it with GitHub CLI before installation:
+Download `proton-drive-linux_1.5.0_amd64.deb` from the project's [release page](https://github.com/nshah1d/linux-client-for-proton-drive/releases). Verify it with GitHub CLI before installation:
 
 ```sh
-gh attestation verify proton-drive-linux_1.0.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive
+gh attestation verify proton-drive-linux_1.5.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive
 ```
 
 The release page also carries `attestation.sigstore.json`; add `--bundle attestation.sigstore.json` to verify against that downloaded bundle. After successful verification, run these commands from the directory containing the package:
 
 ```sh
-sudo apt install ./proton-drive-linux_1.0.0_amd64.deb
+sudo apt install ./proton-drive-linux_1.5.0_amd64.deb
 drive-linux sign-in
 drive-linux app
 ```
@@ -156,7 +158,7 @@ This is a third-party application not officially supported by Proton.
 
 Use of Proton Drive remains subject to Proton's account requirements, Terms of Service and applicable third-party integration rules. The software licence grants no right to bypass Proton's access controls, usage limits or service policies. Proton may change the service or restrict incompatible or non-compliant clients.
 
-See [Proton's Terms of Service](https://proton.me/legal/terms), the pinned [SDK integration guidance](https://github.com/ProtonDriveApps/sdk/blob/8ffae007b0fbb8bcef53514719d6f093bb32dcf9/README.md#usage-guidelines-for-personal-projects) and [third-party notices](THIRD_PARTY_NOTICES). Ports to other distributions are welcome for consideration.
+See [Proton's Terms of Service](https://proton.me/legal/terms), the pinned [SDK integration guidance](https://github.com/ProtonDriveApps/sdk/blob/99a87d6637885d27b03a9bb11d2ecede29653bda/README.md#usage-guidelines-for-personal-projects) and [third-party notices](THIRD_PARTY_NOTICES). Ports to other distributions are welcome for consideration.
 
 Linux Client for Proton Drive
 Copyright (C) 2026 Nauman Shahid

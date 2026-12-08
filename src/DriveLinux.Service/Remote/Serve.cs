@@ -104,7 +104,7 @@ internal static class Serve
         terminal.WriteLine($"serving {registry.Roots().Count} roots");
 
         var recovery = new RefusedSessionRecovery(
-            token => StoredSessionCheck.RunAsync(new ProtonAccountService(), secrets, token),
+            (token, answer) => StoredSessionCheck.RunAsync(new ProtonAccountService(), secrets, token, answer),
             folders as ISessionState,
             terminal.WriteLine,
             TimeProvider.System);

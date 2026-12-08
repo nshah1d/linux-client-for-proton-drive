@@ -11,13 +11,13 @@ APT supplies the declared system dependencies, including systemd 250 or later, P
 From the directory containing the downloaded package, verify its provenance with GitHub CLI before installation:
 
 ```sh
-gh attestation verify proton-drive-linux_1.0.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive
+gh attestation verify proton-drive-linux_1.5.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive
 ```
 
 The release's downloaded `attestation.sigstore.json` can be supplied with `--bundle attestation.sigstore.json`. After successful verification:
 
 ```sh
-sudo apt install ./proton-drive-linux_1.0.0_amd64.deb
+sudo apt install ./proton-drive-linux_1.5.0_amd64.deb
 ```
 
 The package installs root-owned application files and these entry points:
@@ -64,9 +64,13 @@ drive-linux call status
 
 A running unit alone does not establish that every folder is up to date. Activity shows current work, failures, conflicts and items outside synchronisation. Service data is under `/var/lib/drive-linux`; the control socket is `/run/drive-linux/control.sock`. Use [Configuration](CONFIGURATION.md) for settings and [Security](../SECURITY.md) for data protection and diagnostic-sharing limits.
 
+After Proton refuses a refresh, folders stay signed out while the service checks the stored session immediately, then after waits of 5, 10, 20 and 40 minutes, then hourly while refusals continue. The service restarts to resume synchronisation once Proton accepts the session and the new tokens are stored. Signing out stops this recovery. Inspect the checks and Proton's refusal details with `journalctl -u drive-linux.service`. See [RefusedSessionRecovery.cs](../src/DriveLinux.Service/Remote/RefusedSessionRecovery.cs) and [Serve.RunAsync](../src/DriveLinux.Service/Remote/Serve.cs).
+
 ## Update
 
 Install the newer `.deb` with the same `sudo apt install` command, using its actual filename. A running service restarts onto the new files; a stopped service stays stopped. The desktop app loads the new version when reopened. Updates replace the installation at `/opt/drive-linux`. See [postinst](../build/debian/postinst).
+
+Upgrading from 1.0.0 to 1.5.0 keeps the saved session, folder mappings, pauses, exclusions and transfer limits. Existing engine stores remain compatible; no folder registration or fresh sign-in is required solely for the upgrade. Small-file uploads and stored-session recovery are enabled automatically. See [RootRegistry.cs](../src/DriveLinux.Sync/RootRegistry.cs), [EngineSchema.cs](../src/DriveLinux.Sync/EngineSchema.cs), [SessionStore.cs](../src/DriveLinux.Service/Sessions/SessionStore.cs) and [build/pins.json](../build/pins.json).
 
 ## Remove or purge
 

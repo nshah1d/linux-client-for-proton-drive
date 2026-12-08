@@ -20,7 +20,15 @@ public enum StoredSessionProof
 /// </summary>
 public static class StoredSessionCheck
 {
-    public static async Task<StoredSessionProof> RunAsync(IAccountService service, SessionSecrets secrets, CancellationToken cancellationToken)
+    /// <summary>Exchanges the stored refresh token once and says what that proves.</summary>
+    /// <param name="service">Resumes the stored session for the exchange.</param>
+    /// <param name="secrets">The store whose session is proved, and which takes any new tokens.</param>
+    /// <param name="cancellationToken">Ends the exchange; a cancelled exchange is thrown, never read as a proof.</param>
+    /// <param name="answer">
+    /// Receives what Proton answered when the exchange failed, its HTTP status, API code and message where it gave them,
+    /// so a refusal leaves evidence of what Proton said and not only that it refused.
+    /// </param>
+    public static async Task<StoredSessionProof> RunAsync(IAccountService service, SessionSecrets secrets, CancellationToken cancellationToken, Action<string>? answer = null)
     {
         if (!secrets.HasSession)
         {
@@ -48,11 +56,23 @@ public static class StoredSessionCheck
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // The outcome is read from the events the exchange raised, which say more than the exception does.
+            // The outcome is read from the events the exchange raised, which say whether Proton refused; the exception
+            // says what Proton answered.
+            answer?.Invoke(Describe(exception));
         }
 
         return ended ? StoredSessionProof.Ended
             : durability == SessionDurability.Durable ? StoredSessionProof.Alive
             : StoredSessionProof.Unproved;
     }
+
+    /// <summary>A failed exchange as Proton answered it: the HTTP status and API code where there were any, then the message.</summary>
+    internal static string Describe(Exception exception) => exception switch
+    {
+        Proton.Sdk.Api.ProtonApiException api => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"HTTP {api.TransportCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}, code {api.Code}: {api.Message}"),
+        HttpRequestException http => $"HTTP {(http.StatusCode is { } status ? ((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture) : "none")}: {http.Message}",
+        _ => $"{exception.GetType().Name}: {exception.Message}",
+    };
 }

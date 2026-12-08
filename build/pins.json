@@ -18,12 +18,12 @@
   "sources": {
     "repositories": {
       "ProtonDriveApps/sdk": {
-        "commit": "8ffae007b0fbb8bcef53514719d6f093bb32dcf9",
-        "archive_sha256": "97b6ec4867ec8ddea39b5bccc03cb6b8035c1ff4930eeb7b338f4891058a11b0"
+        "commit": "99a87d6637885d27b03a9bb11d2ecede29653bda",
+        "archive_sha256": "c963312a8750897bc99f6a8df966dcf34709cab71bea655aedb4ff6f76202863"
       },
       "ProtonDriveApps/windows-drive": {
-        "commit": "ba24801b8e566b6d0967b602d90832389152efe7",
-        "archive_sha256": "c7e619a25d93534ebd0ab9a8d52f1463be02aec125e6d5acce58a4b3783f8a20"
+        "commit": "123f65d8aa2338ee2649e4e3d21b8beb8429eb2a",
+        "archive_sha256": "7fd562daf8349bd1f48bcc23d9c8b38a3ca56403adee4f8f5feb7f9ab18c574e"
       },
       "ProtonDriveApps/dotnet-crypto": {
         "commit": "d7b330494fd600a45ca3c5ca29434cfc9acf72c3",

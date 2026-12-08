@@ -96,11 +96,44 @@ public sealed partial class RemoteAdapterTests
     {
         using var composed = new Composed(mayCommit: true);
         using var cancel = new CancellationTokenSource();
+        composed.Drive.WhileReceiving = cancel.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => composed.UploadAsync(new MemoryStream(Upload), token: cancel.Token));
+
+        Assert.Equal(AttemptState.Uncertain, composed.Attempt().State);
+    }
+
+    /// <summary>Content too large to hold is streamed, and cancelled partway through its transfer is uncertain too.</summary>
+    [Fact]
+    public async Task StreamedUploadCancelledDuringTransferIsUncertain()
+    {
+        using var composed = new Composed(mayCommit: true);
+        using var cancel = new CancellationTokenSource();
+        // One byte beyond the 128 KiB the commit gate holds in memory, so the content is streamed.
+        var large = new byte[(128 * 1024) + 1];
+        new Random(3).NextBytes(large);
+        var source = new ChunkedStream(large, chunk: 4096, afterFirstRead: cancel.Cancel);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => composed.UploadAsync(source, checksum: new FileContentChecksum { Sha1 = Sha1.Of(large) }, token: cancel.Token));
+
+        Assert.Equal(AttemptState.Uncertain, composed.Attempt().State);
+    }
+
+    /// <summary>
+    /// Small content cancelled while it is read into memory, before any of it reaches the drive, sent nothing: the attempt
+    /// is not committed, so a retry sends it without a lookup first.
+    /// </summary>
+    [Fact]
+    public async Task SmallUploadCancelledWhileItIsHeldSendsNothing()
+    {
+        using var composed = new Composed(mayCommit: true);
+        using var cancel = new CancellationTokenSource();
         var source = new ChunkedStream(Upload, chunk: 8, afterFirstRead: cancel.Cancel);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => composed.UploadAsync(source, token: cancel.Token));
 
-        Assert.Equal(AttemptState.Uncertain, composed.Attempt().State);
+        Assert.Empty(composed.Drive.Uploads);
+        Assert.Equal(AttemptState.NotCommitted, composed.Attempt().State);
     }
 
     /// <summary>

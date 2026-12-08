@@ -16,6 +16,8 @@ Limits share file-transfer capacity across the account's roots and affect runnin
 
 Control callers use `set_bandwidth` with integer `upload_bytes_per_second` and `download_bytes_per_second`: `0` means unlimited; otherwise each accepts 262,144 through 10,737,418,240 bytes per second. `bandwidth` reads the current values. See [SettingsViewModel.cs](../src/DriveLinux.App/ViewModels/SettingsViewModel.cs), `Shown` and `Sent`, and [BandwidthLimits.cs](../src/DriveLinux.Sync/BandwidthLimits.cs), `Refusal`.
 
+The small-file upload route is enabled automatically and has no setting. Its requests share the upload limit; larger files keep the streamed route. See [SmallUploadFeatureFlags.cs](../src/DriveLinux.Service/Remote/SmallUploadFeatureFlags.cs) and [ShapedTransfers.Shape](../src/DriveLinux.Service/Remote/ShapedTransfers.cs).
+
 ## Open on startup
 
 This switch opens the app at desktop sign-in and is off without an autostart entry. Turning it off leaves the service running.
@@ -52,6 +54,8 @@ The drop-in is `/etc/systemd/system/drive-linux.service.d/account.conf`. Setup r
 ## Diagnostics
 
 **Export diagnostics** in Settings shows the saved file's location. Exports retain identifying metadata despite credential redaction; review before sharing. See [DiagnosticsExport.Write](../src/DriveLinux.Service/Control/DiagnosticsExport.cs).
+
+Stored-session recovery writes failed refresh answers to the service journal, including Proton's HTTP status, API code and message where supplied. These messages require no extra logging setting. See [RefusedSessionRecovery.cs](../src/DriveLinux.Service/Remote/RefusedSessionRecovery.cs) and [StoredSessionCheck.Describe](../src/DriveLinux.Service/Sessions/StoredSessionCheck.cs).
 
 Two optional service environment variables enable extra logging. Both are off when unset:
 

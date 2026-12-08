@@ -198,10 +198,14 @@ internal sealed class GatedRevision(IDestinationRevision<string> origin, Func<bo
 
     public override async Task WriteContentAsync(Stream source, FileContentChecksum expectedChecksum, CancellationToken cancellationToken)
     {
-        var guarded = new GuardedContentStream(source, mayCommit, expectedChecksum.Sha1);
+        // Small content is held so the SDK can rewind it and send it in one request; anything larger is streamed. Both are
+        // read through the same checks.
+        Stream content = (Stream?)await ReplayableGuardedContent.TryHoldAsync(source, mayCommit, expectedChecksum.Sha1, cancellationToken).ConfigureAwait(false)
+            ?? new GuardedContentStream(source, mayCommit, expectedChecksum.Sha1);
+        var guarded = (IRefusableContent)content;
         try
         {
-            await Inner.WriteContentAsync(guarded, expectedChecksum, cancellationToken).ConfigureAwait(false);
+            await Inner.WriteContentAsync(content, expectedChecksum, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (guarded.Reason == ContentRefusal.SourceChanged)
         {

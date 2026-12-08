@@ -6,7 +6,7 @@ namespace DriveLinux.Service.Sessions;
 
 /// <summary>
 /// How the client presents itself to Proton and to the person signing in, under the SDK's usage guidelines for
-/// personal projects: https://github.com/ProtonDriveApps/sdk/blob/8ffae007b0fbb8bcef53514719d6f093bb32dcf9/README.md#usage-guidelines-for-personal-projects
+/// personal projects: https://github.com/ProtonDriveApps/sdk/blob/99a87d6637885d27b03a9bb11d2ecede29653bda/README.md#usage-guidelines-for-personal-projects
 /// </summary>
 public static class ClientIdentity
 {
@@ -14,7 +14,7 @@ public static class ClientIdentity
     /// The <c>x-pm-appversion</c> value, in the guidelines' pattern for third-party clients,
     /// <c>external-drive-{name}@{semver}-{channel}</c>, so it never passes for a first-party client.
     /// </summary>
-    public const string AppVersion = "external-drive-drive_linux@1.0.0";
+    public const string AppVersion = "external-drive-drive_linux@1.5.0";
 
     /// <summary>
     /// The client identifier a browser sign-in names to Proton's account page: the one Proton's own command line gives

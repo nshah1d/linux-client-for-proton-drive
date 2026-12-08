@@ -10,7 +10,6 @@ using Proton.Drive.Sdk.Nodes.Move;
 using Proton.Drive.Sdk.Nodes.Upload;
 using Proton.Sdk;
 using Proton.Sdk.Caching;
-using Proton.Sdk.Configuration;
 using Proton.Sdk.Telemetry;
 
 namespace DriveLinux.Service.Remote;
@@ -52,7 +51,7 @@ internal sealed class ProtonRemoteDrive : IRemoteDrive, IDriveNodes, ISessionSta
             attemptTimeout: TimeSpan.FromSeconds(Transfers.StorageTimeoutSeconds),
             totalTimeout: Transfers.StallLimit);
         var account = new ProtonAccountClient(http, _unlockedKeys, session.SessionSecretCache, NullTelemetry.Instance);
-        _client = new ProtonDriveClient(http, account, driveCache, AlwaysDisabledFeatureFlagProvider.Instance, NullTelemetry.Instance, new ProtonDriveClientOptions(Uid: clientUid, StorageApiTimeoutSecondsOverride: Transfers.StorageTimeoutSeconds));
+        _client = new ProtonDriveClient(http, account, driveCache, SmallUploadFeatureFlags.Instance, NullTelemetry.Instance, new ProtonDriveClientOptions(Uid: clientUid, StorageApiTimeoutSecondsOverride: Transfers.StorageTimeoutSeconds));
     }
 
     public string? Ended { get; private set; }
@@ -61,6 +60,12 @@ internal sealed class ProtonRemoteDrive : IRemoteDrive, IDriveNodes, ISessionSta
     /// Ends the session on Proton, as signing out does. The account module raises the session's end only once Proton
     /// accepts it, so a refused or unreachable request leaves the session running and is thrown.
     /// </summary>
+    /// <remarks>
+    /// A session Proton already refused counts as ended to the account module, which then reports the sign-out done
+    /// without sending it and without raising the end again. The end is therefore recorded here as a sign-out whenever
+    /// the account module reports it, so the refused session's recovery stops and never resumes a session signed out on
+    /// this computer.
+    /// </remarks>
     public async Task EndSessionAsync()
     {
         _signingOut = true;
@@ -76,6 +81,8 @@ internal sealed class ProtonRemoteDrive : IRemoteDrive, IDriveNodes, ISessionSta
             _signingOut = false;
             throw;
         }
+
+        Ended = SignedOutReason;
     }
 
     /// <summary>

@@ -254,6 +254,31 @@ public sealed partial class SignInTests
         Assert.Equal(StoredSessionProof.Ended, await StoredSessionCheck.RunAsync(new FakeAccountService { EndedOnCheck = true }, new SessionSecrets(Store(place, key)), Cancel));
     }
 
+    /// <summary>
+    /// A proof Proton refuses hands on what Proton answered, its HTTP status, API code and message, and still reads the
+    /// refusal from the session's end rather than from the answer; a proof that succeeds hands on nothing.
+    /// </summary>
+    [Fact]
+    public async Task RefusedProofHandsOnProtonsAnswer()
+    {
+        using var place = new Place();
+        var (secrets, key) = Secrets(place);
+        await SignInFlow.RunAsync(new FakeAccountService(), new RecordingTerminal(), secrets, new Redactor(), Cancel);
+
+        var answers = new List<string>();
+        var refused = new FakeAccountService { RefusedWith = new Proton.Sdk.Api.ProtonApiException("Invalid refresh token", 400, 10013) };
+        Assert.Equal(StoredSessionProof.Ended, await StoredSessionCheck.RunAsync(refused, new SessionSecrets(Store(place, key)), Cancel, answers.Add));
+        Assert.Equal(["HTTP 400, code 10013: Invalid refresh token"], answers);
+
+        var unreachable = new FakeAccountService { FailCheckWith = "The network is unreachable" };
+        Assert.Equal(StoredSessionProof.Unproved, await StoredSessionCheck.RunAsync(unreachable, new SessionSecrets(Store(place, key)), Cancel, answers.Add));
+        Assert.Equal("InvalidOperationException: The network is unreachable", answers[^1]);
+
+        var accepted = new FakeAccountService { RefreshOnCheck = ("access-after-exchange", "refresh-after-exchange") };
+        Assert.Equal(StoredSessionProof.Alive, await StoredSessionCheck.RunAsync(accepted, new SessionSecrets(Store(place, key)), Cancel, answers.Add));
+        Assert.Equal(2, answers.Count);
+    }
+
     /// <summary>A check of a session the server has ended says so; a check with no session asks for a sign-in.</summary>
     [Fact]
     public async Task CheckReportsAnEndedSessionAndAMissingOne()
@@ -511,6 +536,9 @@ public sealed partial class SignInTests
 
         public bool EndedOnCheck { get; init; }
 
+        /// <summary>A refusal of the refresh as the SDK raises it: the session's end, then Proton's answer thrown.</summary>
+        public Exception? RefusedWith { get; init; }
+
         public string? FailCheckWith { get; init; }
 
         public string GrantUserId { get; init; } = "user-1";
@@ -585,6 +613,12 @@ public sealed partial class SignInTests
 
         public Task RefreshTokensAsync(CancellationToken cancellationToken)
         {
+            if (service.RefusedWith is { } refusal)
+            {
+                Ended?.Invoke();
+                throw refusal;
+            }
+
             if (service.EndedOnCheck)
             {
                 Ended?.Invoke();

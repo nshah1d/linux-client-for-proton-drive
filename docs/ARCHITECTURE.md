@@ -25,6 +25,8 @@ A root pairs local storage with one Proton folder by identity. Registration refu
 
 Local events and Proton's change feed enter separate engine adapters. The engine compares recorded state and requests file operations; the client applies exclusions, storage checks and recovery around them. Downloads finish in a temporary file before publication, keeping incomplete content out of the destination. See [EngineHost.RunUntilQuiescentAsync](../src/DriveLinux.Sync/EngineHost.cs) and [LocalDestinationRevision.cs](../src/DriveLinux.Local/LocalDestinationRevision.cs).
 
+The service enables the SDK's `DriveSmallFileUpload` flag for eligible files and revisions. The commit gate holds source content of at most 128 KiB in memory so it can be rewound; larger content or content without a reported length stays streamed. Each pass checks the root, the opened source file and its digest before the completing bytes are handed over, and a refusal survives a rewind. The SDK selects the single-request route using its own size and encryption-overhead checks. See [SmallUploadFeatureFlags.cs](../src/DriveLinux.Service/Remote/SmallUploadFeatureFlags.cs), [ReplayableGuardedContent.cs](../src/DriveLinux.Sync/ReplayableGuardedContent.cs) and [DestructiveCommitGate.cs](../src/DriveLinux.Sync/DestructiveCommitGate.cs).
+
 ## Progress, verification and failure
 
 Roots have separate schedules and can progress concurrently. Local changes prompt work; remote checks continue between changes, failures back off, and background listing slows under machine pressure. [ServiceHost.cs](../src/DriveLinux.Service/ServiceHost.cs), `RunAsync`, owns scheduling.
@@ -34,6 +36,8 @@ Periodic scans of entire local folders find changes missed by notifications. A p
 Status describes the latest completed pass and identifies one still running. Up-to-date status does not mean every item is supported or background verification has complete coverage. A verifier problem can leave ordinary sync running. [ActivityViewModel.cs](../src/DriveLinux.App/ViewModels/ActivityViewModel.cs) shows issues, conflicts, kept copies and excluded or unsupported items separately.
 
 Missing or replaced storage stops the root. A directory the client cannot read faithfully keeps its previous listing, preventing omissions from becoming deletions. Links, special files, hard-linked files and nested mounts are outside supported coverage. Registration checks available directory watches and estimated memory capacity. See [LinuxFileSystemClient.ReadChildren](../src/DriveLinux.Local/LinuxFileSystemClient.cs) and `RefuseBeyondItsLimits` in the root-admission code.
+
+When Proton refuses the running session's refresh, the service immediately checks the stored refresh token. Further refusals leave folders signed out and schedule another check after 5, 10, 20 and 40 minutes, then hourly. An inconclusive check is retried after five minutes. Acceptance requests a service restart only after the new tokens are stored. Signing out stops recovery, including action on a check already under way. Failed checks log Proton's HTTP status, API code and message where supplied. See [RefusedSessionRecovery.cs](../src/DriveLinux.Service/Remote/RefusedSessionRecovery.cs), [StoredSessionCheck.cs](../src/DriveLinux.Service/Sessions/StoredSessionCheck.cs), [ProtonRemoteDrive.EndSessionAsync](../src/DriveLinux.Service/Remote/ProtonRemoteDrive.cs) and [Serve.RunAsync](../src/DriveLinux.Service/Remote/Serve.cs).
 
 ## Conflicts and recovery
 
@@ -65,7 +69,7 @@ An SSH-signed tag named `v<version>` triggers [release.yml](../.github/workflows
 
 The workflow builds through `build.py` on GitHub's `ubuntu-24.04` runner, attests the `.deb` and receipt, then publishes the release. A fork uses the same mechanism after replacing the trust root with its own repository, workflow and signer. Each release page carries the `.deb`, `receipt.json` binding build inputs and output digests, `attestation.sigstore.json`, Proton's three pinned source archives and the cryptography patch, alongside GitHub's source archives of the tag.
 
-The downloaded package verifies with `gh attestation verify proton-drive-linux_1.0.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive`; adding `--bundle attestation.sigstore.json` uses the accompanying downloaded bundle. Two builds of the same tree differ in bytes, because Proton's SDK generates its logging members in a varying order, so the receipt binds the bytes of the build it describes.
+The downloaded package verifies with `gh attestation verify proton-drive-linux_1.5.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive`; adding `--bundle attestation.sigstore.json` uses the accompanying downloaded bundle. Two builds of the same tree differ in bytes, because Proton's SDK generates its logging members in a varying order, so the receipt binds the bytes of the build it describes.
 
 ---
 

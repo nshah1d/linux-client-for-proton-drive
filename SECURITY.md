@@ -8,6 +8,8 @@ Security depends on Linux, systemd, Proton and Proton's SDK. Applications runnin
 
 Sign-in uses Proton's browser page. The client receives session tokens and encryption-key material. Keep the one-time sign-in link private: possession can expose the session. Connections to Proton use certificate validation and public-key pinning. File encryption and verification use Proton's SDK; failed download verification rejects the transfer. See [SignIn.cs](src/DriveLinux.Service/Sessions/SignIn.cs), [ProtonAccountService.cs](src/DriveLinux.Service/Sessions/ProtonAccountService.cs) and [ProtonRemoteDrive.cs](src/DriveLinux.Service/Remote/ProtonRemoteDrive.cs).
 
+A refused refresh leaves folders signed out while the service checks the stored session again, with waits that grow to an hour. If Proton accepts it and the new tokens are stored, the service restarts to resume synchronisation. Signing out on this computer stops recovery, including action on a check already under way. See [RefusedSessionRecovery.cs](src/DriveLinux.Service/Remote/RefusedSessionRecovery.cs), [StoredSessionCheck.cs](src/DriveLinux.Service/Sessions/StoredSessionCheck.cs) and `EndSessionAsync` in [ProtonRemoteDrive.cs](src/DriveLinux.Service/Remote/ProtonRemoteDrive.cs).
+
 ## Confinement and saved data
 
 At the first sign-in, the setup creates the session-store key from 32 random bytes. `systemd-creds` seals the key to the machine's TPM 2.0 and host key, or the host key alone without a TPM. No PCR binding (boot measurements) is used. An unopenable key is replaced, requiring a fresh sign-in. The service sees the system read-only and every home as empty except folders named in the setup's drop-in; private state and runtime directories remain writable. The account's `.ssh` and `.gnupg` remain hidden. See [drive-linux-setup](src/DriveLinux.Service/Deploy/drive-linux-setup) and [drive-linux.service](src/DriveLinux.Service/Deploy/drive-linux.service).
@@ -23,6 +25,8 @@ After a lost response, check the recorded operation before retrying. See [Contro
 ## Files, deletions and recovery
 
 File access checks the registered storage and stays beneath the sync folder without following symbolic links or crossing nested mounts. Invalid names are refused. Missing or replaced storage stops synchronisation. Downloads are written completely before publication. See [ConfinedRoot.cs](src/DriveLinux.Local/ConfinedRoot.cs) and [Publication.cs](src/DriveLinux.Local/Publication.cs).
+
+Small uploads hold at most 128 KiB of source content in memory so the SDK can rewind it. Every pass checks the root, the opened source file and the content digest before handing over the completing bytes; a refusal survives a rewind. Larger uploads remain streamed through the same checks. See [ReplayableGuardedContent.cs](src/DriveLinux.Sync/ReplayableGuardedContent.cs), [GuardedContent.cs](src/DriveLinux.Sync/GuardedContent.cs) and [DestructiveCommitGate.cs](src/DriveLinux.Sync/DestructiveCommitGate.cs).
 
 Deleting every file inside a verified sync folder can empty the remote folder without a mass-deletion prompt. Recovery preserves local content during client-managed removals, including unique local changes affected by confirmed remote deletions. The recovery budget holds further removals when full. Recovery shares the sync folder's disk and can be lost with the disk. See [DeletionGuard.cs](src/DriveLinux.Sync/DeletionGuard.cs) and [RecoveryArea.cs](src/DriveLinux.Local/RecoveryArea.cs).
 

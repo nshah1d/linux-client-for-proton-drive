@@ -1248,6 +1248,9 @@ public sealed partial class RemoteAdapterTests
         /// <summary>Gets or sets whether an upload's answer is lost after Proton has committed it, as a dropped connection loses it.</summary>
         public bool LoseUploadAnswers { get; set; }
 
+        /// <summary>Gets or sets what happens once an upload has begun reaching the drive, before its content is received.</summary>
+        public Action? WhileReceiving { get; set; }
+
         /// <summary>Gets or sets whether an upload is compared with its expected digest before it commits, as Proton's uploader compares it.</summary>
         public bool VerifiesDigests { get; set; } = true;
 
@@ -1326,6 +1329,7 @@ public sealed partial class RemoteAdapterTests
         public async Task<(string NodeUid, string RevisionUid)> SendAsync(Stream content, ReadOnlyMemory<byte>? expectedSha1, CancellationToken cancellationToken)
         {
             var bytes = new MemoryStream();
+            drive.WhileReceiving?.Invoke();
             await content.CopyToAsync(bytes, cancellationToken);
             if (drive.VerifiesDigests && expectedSha1 is { } expected && !Sha1.Of(bytes.ToArray()).AsSpan().SequenceEqual(expected.Span))
             {

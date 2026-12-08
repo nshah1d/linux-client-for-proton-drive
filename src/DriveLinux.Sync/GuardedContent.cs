@@ -8,6 +8,9 @@ public interface IRefusableContent
 {
     /// <summary>Gets whether the content was refused before its last bytes were handed over.</summary>
     bool Refused { get; }
+
+    /// <summary>Gets why the content was refused, or <see cref="ContentRefusal.None"/> when it was not.</summary>
+    ContentRefusal Reason { get; }
 }
 
 /// <summary>
