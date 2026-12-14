@@ -88,14 +88,16 @@ REQUIRED_APP_OUTPUTS = (
 # runtime they share, laid out as an installation lays them out, every file bound by the receipt.
 RELEASE = Path('release')
 # The client's native library and how it is compiled. Every warning is an error, and the hardening flags give it stack
-# protection, fortified libc calls, read-only relocations and no executable stack; it exports only sigaltstack.
+# protection, fortified libc calls, read-only relocations and no executable stack; it exports only sigaltstack. The
+# linker writes no build ID, a hash of the output that would carry the compiler's ident into the bytes of a library
+# whose ident is then removed.
 NATIVE_SOURCE = Path('src/native/drivelinux_altstack.c')
 NATIVE_LIBRARY = 'libdrivelinux_altstack.so'
 # Where the library is compiled to inside the build tree; the service project ships it from there.
 NATIVE_OUTPUT = Path('src/native/out')
 C_COMPILER = '/usr/bin/gcc'
 C_FLAGS = ('-std=c11', '-O2', '-fPIC', '-shared', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-fstack-protector-strong',
-           '-D_FORTIFY_SOURCE=3', '-Wl,-z,relro,-z,now,-z,noexecstack')
+           '-D_FORTIFY_SOURCE=3', '-Wl,-z,relro,-z,now,-z,noexecstack', '-Wl,--build-id=none')
 # Files the service never loads, kept out of what it ships: the crypto package's static archive, which only linking uses,
 # and XML documentation, which only an editor reads. Debug symbols stay, so a failure's stack trace names its line.
 UNSHIPPED_SUFFIXES = ('.a', '.xml')
@@ -111,12 +113,23 @@ DOWNLOAD_READ_TIMEOUT = 60
 # The whole environment a patch runs in. patch reads VERSION_CONTROL, SIMPLE_BACKUP_SUFFIX, POSIXLY_CORRECT and
 # QUOTING_STYLE among others, so a caller's environment could change what it writes; only a path and a fixed locale reach it.
 PATCH_ENVIRONMENT = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
-# Immediate binding and full read-only relocations for the Go library, which dotnet-crypto's build/build-go.sh links
-# without. The script exports GOFLAGS, CGO_LDFLAGS and CC itself, discarding whatever its caller sets, so the build makes
-# the script's own linux/amd64 go build calls, with the script's settings and these flags added to its GOFLAGS.
-CRYPTO_LINK_FLAGS = '-ldflags=-extldflags=-Wl,-z,relro,-z,now'
+# The one argument the build adds to the go build calls of dotnet-crypto's build/build-go.sh. The script exports GOFLAGS,
+# CGO_LDFLAGS and CC itself, discarding whatever its caller sets, so the build makes the script's own linux/amd64 calls
+# with the script's settings. The external linker binds immediately with full read-only relocations, which the script
+# links without, and neither Go's build ID nor the linker's is written: both change when a distribution rebuilds its C
+# compiler, whether or not the code that compiler generates does. The value holds a space, so it travels as an argument
+# of its own and not in GOFLAGS, whose entries spaces separate.
+CRYPTO_LINK_FLAGS = '-ldflags=-buildid= -extldflags=-Wl,-z,relro,-z,now,--build-id=none'
 # The script's build modes and the file each writes for linux/amd64, in its order.
 CRYPTO_GO_BUILDS = (('c-shared', 'libproton_crypto.so'), ('c-archive', 'libproton_crypto.a'))
+# The section every object gcc compiles, and every start-up object it links in, names its compiler in, down to the
+# distribution's package revision. Nothing reads it at run time.
+COMPILER_IDENT_SECTION = '.comment'
+OBJCOPY = '/usr/bin/objcopy'
+# The sections that follow the build of a toolchain where a library's code does not: the compiler's ident, the linker's
+# build ID and Go's. No native library the build makes may hold one.
+BUILD_IDENTITY_SECTIONS = (COMPILER_IDENT_SECTION, '.note.gnu.build-id', '.note.go.buildid')
+READELF = '/usr/bin/readelf'
 
 
 class BuildError(Exception):
@@ -538,15 +551,17 @@ def build_crypto(root, env, update):
     run(['go', 'mod', 'verify'], env, cwd=crypto / 'src' / 'go', log=logs / 'go_mod_verify.log')
     for mode, command in crypto_go_commands(crypto):
         run(command, crypto_environment(env), cwd=crypto, log=logs / f'build_go_{mode}.log')
+        remove_compiler_ident(Path(command[-1]), logs)
+        require_no_build_identity(Path(command[-1]))
     feed = root / 'feed'
     if feed.exists():
         shutil.rmtree(feed)
     feed.mkdir()
     project = 'src/dotnet/Proton.Cryptography.csproj'
     run(['dotnet', 'restore', project, *restore_flags(update), *config_flags(root)], env, cwd=crypto, log=logs / 'restore_crypto.log')
-    # The path map and continuous-integration build keep the build root out of the assembly, and normalising the
-    # archive removes pack-time timestamps, so every build root packs identical bytes. The pinned digest and the
-    # dependency locks each refuse any other package.
+    # The path map and continuous-integration build keep the build root out of the assembly, the Go library carries
+    # neither a build ID nor the C compiler's ident, and normalising the archive removes pack-time timestamps, so every
+    # build root packs identical bytes. The pinned digest and the dependency locks each refuse any other package.
     run(['dotnet', 'pack', project, '-c', 'Release', '--no-restore', f'-p:Version={pins["label"]}', '-p:ContinuousIntegrationBuild=true',
          '-p:Deterministic=true', f'-p:PathMap={crypto}=/_/', '--output', str(feed)],
         env, cwd=crypto, log=logs / 'pack_crypto.log')
@@ -560,17 +575,47 @@ def build_crypto(root, env, update):
 
 
 def crypto_go_commands(crypto):
-    """The go build calls build/build-go.sh makes for linux/amd64, by build mode, writing where the package collects them."""
+    """
+    The go build calls build/build-go.sh makes for linux/amd64, by build mode, each with the build's link flags and
+    writing, as its last argument, where the package collects them.
+    """
     output = crypto / 'bin' / 'runtimes' / 'linux-x64' / 'native'
     output.mkdir(parents=True, exist_ok=True)
-    return [(mode, ['go', 'build', '-C', str(crypto / 'src' / 'go'), f'-buildmode={mode}', '-o', str(output / name)])
+    return [(mode, ['go', 'build', '-C', str(crypto / 'src' / 'go'), f'-buildmode={mode}', CRYPTO_LINK_FLAGS, '-o', str(output / name)])
             for mode, name in CRYPTO_GO_BUILDS]
 
 
 def crypto_environment(env):
-    """The environment build/build-go.sh gives go build for linux/amd64, with the link flags it leaves out added to its GOFLAGS."""
-    return {**env, 'GOFLAGS': f'-trimpath {CRYPTO_LINK_FLAGS}', 'CGO_ENABLED': '1', 'CGO_LDFLAGS': '-s -w',
+    """The environment build/build-go.sh gives go build for linux/amd64."""
+    return {**env, 'GOFLAGS': '-trimpath', 'CGO_ENABLED': '1', 'CGO_LDFLAGS': '-s -w',
             'GOOS': 'linux', 'GOARCH': 'amd64', 'CC': 'x86_64-linux-gnu-gcc'}
+
+
+def remove_compiler_ident(library, logs):
+    """
+    Removes the C compiler's ident from a native library, or from every member of a static archive, in place. With it
+    in, the packed Proton.Cryptography, and so its pinned digest, would change whenever a distribution revised its
+    compiler package, and a host carrying another revision of the same compiler could not build the pinned package;
+    the client's own library would differ between two such hosts in the same way.
+    """
+    run([OBJCOPY, f'--remove-section={COMPILER_IDENT_SECTION}', str(library)], {'PATH': '/usr/bin:/bin'}, log=logs / f'remove_ident_{library.name}.log')
+
+
+def require_no_build_identity(library):
+    """
+    Refuses a native library, or a static archive with any member, that holds the compiler's ident or a build ID, read
+    from the sections the file itself lists. The link flags and the removal are what keep them out; this is the proof
+    on the bytes that ship, so a toolchain that stops honouring a flag stops the build that first meets it, where the
+    library's digest would otherwise follow the host unnoticed until the host's compiler was next revised.
+    """
+    listed = subprocess.run([READELF, '--wide', '--section-headers', str(library)], env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'},
+                            capture_output=True, text=True, check=False, timeout=TOOL_TIME_LIMIT)
+    names = set(re.findall(r'^\s*\[\s*\d+\]\s+(\S+)', listed.stdout, re.MULTILINE))
+    if listed.returncode != 0 or not names:
+        raise BuildError(f'{library.name}: its sections could not be read, so it cannot be shown to hold no build ID or compiler ident: {listed.stderr.strip()}')
+    held = sorted(names.intersection(BUILD_IDENTITY_SECTIONS))
+    if held:
+        raise BuildError(f'{library.name} holds {", ".join(held)}, which follow the build of the toolchain and not the library\'s code')
 
 
 # The ELF values the dynamic loader reads for immediate binding, from glibc's elf/elf.h
@@ -719,6 +764,8 @@ def build_native(root):
     version = subprocess.run([C_COMPILER, '--version'], capture_output=True, text=True, check=True, timeout=TOOL_TIME_LIMIT).stdout.splitlines()[0]
     run([C_COMPILER, *C_FLAGS, f'-ffile-prefix-map={root}=/_/', '-o', str(library), str(source), '-ldl', '-lpthread'],
         {'PATH': '/usr/bin:/bin'}, log=root / 'logs' / 'build_native.log')
+    remove_compiler_ident(library, root / 'logs')
+    require_no_build_identity(library)
     require_bind_now(library)
     return {'compiler': version, 'flags': list(C_FLAGS), 'source_sha256': digest(source, 'sha256'), 'library_sha256': digest(library, 'sha256')}
 

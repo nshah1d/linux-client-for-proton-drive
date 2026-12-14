@@ -3,7 +3,7 @@
 ![C#](https://img.shields.io/badge/C%23-14-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)
 ![C](https://img.shields.io/badge/C-C11-555555?style=for-the-badge&logo=c&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?style=for-the-badge&logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?style=for-the-badge&logo=go&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![Runtime Dependencies](https://img.shields.io/badge/Runtime_Dependencies-13_system_packages-4FC08D?style=for-the-badge)
 ![Licence](https://img.shields.io/badge/Licence-GPL--3.0-0078D4?style=for-the-badge)
@@ -44,22 +44,22 @@ v1 supports amd64 systems (x86_64: 64-bit Intel or AMD) on Ubuntu 24.04 or Debia
 
 APT installs the package's 13 declared system dependencies, including systemd 250 or later, Python 3 and sudo. The .NET runtime is bundled. First sign-in needs sudo access, a terminal and a browser; the desktop app needs a graphical session. Available disk space must accommodate the selected local content and kept copies.
 
-Building from source needs amd64, Python 3.11 or later, `build-essential`, `git`, `patch` and `iproute2`, with `dpkg-deb` available. Network access is required to fetch the pinned .NET SDK, Go, Proton source archives and package dependencies. Tests also need `acl` and unprivileged user namespaces. These are build and test requirements, separate from package installation.
+Building from source needs amd64, Python 3.11 or later, `build-essential`, `git`, `patch` and `iproute2`, with `dpkg-deb` available. The build compiles the client's native library with the host's `/usr/bin/gcc` and Proton's cryptography library with the host's C compiler, linker and C library, removes the C compiler's ident from each output with `/usr/bin/objcopy` and checks each with `/usr/bin/readelf`. It accepts the packed `Proton.Cryptography` package only as the digest named in `build/pins.json`. The release is built on GitHub's `ubuntu-24.04` runner; a host whose C toolchain emits different bytes packs a different package, and the build stops at the pin with the digest it packed. Network access is required to fetch the pinned .NET SDK, Go, Proton source archives and package dependencies. Tests also need `acl` and unprivileged user namespaces. These are build and test requirements, separate from package installation.
 
 ---
 
 ## Quick Start
 
-Download `proton-drive-linux_1.5.0_amd64.deb` from the project's [release page](https://github.com/nshah1d/linux-client-for-proton-drive/releases). Verify it with GitHub CLI before installation:
+Download `proton-drive-linux_1.5.1_amd64.deb` from the project's [release page](https://github.com/nshah1d/linux-client-for-proton-drive/releases). Verify it with GitHub CLI before installation:
 
 ```sh
-gh attestation verify proton-drive-linux_1.5.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive
+gh attestation verify proton-drive-linux_1.5.1_amd64.deb --repo nshah1d/linux-client-for-proton-drive
 ```
 
 The release page also carries `attestation.sigstore.json`; add `--bundle attestation.sigstore.json` to verify against that downloaded bundle. After successful verification, run these commands from the directory containing the package:
 
 ```sh
-sudo apt install ./proton-drive-linux_1.5.0_amd64.deb
+sudo apt install ./proton-drive-linux_1.5.1_amd64.deb
 drive-linux sign-in
 drive-linux app
 ```

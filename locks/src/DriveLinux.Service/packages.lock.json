@@ -364,7 +364,7 @@
       "Proton.Cryptography": {
         "type": "Transitive",
         "resolved": "0.31.0-src.d7b33049.pdl-1",
-        "contentHash": "tzDA9QoVVqqV4KRvUdaWDhC/0bzblQpOS7EkpVYs/gw1yWV0WKz8Xq6HMzclIP/n2wMsFPtrG3MXea8c724N8A==",
+        "contentHash": "XHIHxBIQCG4jaGySVdvuwBd6NiQ7klmeIpsm+h7aE1INa7NzH7S0pIlcNGh1CyREBGIf12h42gUn4sqTw4dnKA==",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "8.4.2"
         }
@@ -536,7 +536,7 @@
       "Proton.Cryptography": {
         "type": "Transitive",
         "resolved": "0.31.0-src.d7b33049.pdl-1",
-        "contentHash": "tzDA9QoVVqqV4KRvUdaWDhC/0bzblQpOS7EkpVYs/gw1yWV0WKz8Xq6HMzclIP/n2wMsFPtrG3MXea8c724N8A==",
+        "contentHash": "XHIHxBIQCG4jaGySVdvuwBd6NiQ7klmeIpsm+h7aE1INa7NzH7S0pIlcNGh1CyREBGIf12h42gUn4sqTw4dnKA==",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "8.4.2"
         }

@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
   "dotnet": {
-    "sdk": "10.0.404",
-    "runtime": "10.0.15",
-    "archive": "dotnet-sdk-10.0.404-linux-x64.tar.gz",
-    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-linux-x64.tar.gz",
-    "sha512": "577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50",
-    "tree_sha256": "1629c0156c6317cb8e1c6bd5d6313f90a90e4681a606020cd83b4de1df5ef0f2"
+    "sdk": "10.0.405",
+    "runtime": "10.0.16",
+    "archive": "dotnet-sdk-10.0.405-linux-x64.tar.gz",
+    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz",
+    "sha512": "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5",
+    "tree_sha256": "ab80b3bf982817a5b8da49cbc6f643fc2afb7ed6f9f10146f02e6cbe05ee795a"
   },
   "go": {
-    "version": "go1.27.4",
-    "archive": "go1.27.4.linux-amd64.tar.gz",
-    "url": "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
-    "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
-    "tree_sha256": "ad105ecb63176cb91752a359ecc9d35fdbab9684d0b6e5a0b8e2a8ceaf38d6ea"
+    "version": "go1.27.5",
+    "archive": "go1.27.5.linux-amd64.tar.gz",
+    "url": "https://go.dev/dl/go1.27.5.linux-amd64.tar.gz",
+    "sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+    "tree_sha256": "9baa51ba6ce2e2825fee3ea9e50a8bd89371d0c416613c8c401280fa25020dc9"
   },
   "sources": {
     "repositories": {
@@ -35,7 +35,7 @@
     "source_repository": "ProtonDriveApps/dotnet-crypto",
     "upstream_version": "0.31.0",
     "label": "0.31.0-src.d7b33049.pdl-1",
-    "package_sha256": "589d602f281177ee63f0ef0b946bc843aa7455a598019dd07964fce1abfae171"
+    "package_sha256": "87eabed0a4c89107469d5a48aa9a0d37bb159204154d3df9f48388939e2bcd70"
   },
   "patches": [
     {

@@ -127,7 +127,7 @@ class ForgetCachedPackageTests(TemporaryDirectoryTest):
         cached = self.root / 'cache' / 'nuget' / 'proton.cryptography' / pins['label'].lower()
         cached.mkdir(parents=True)
         with mock.patch.object(build, 'run'), mock.patch.object(build, 'normalise_package'), mock.patch.object(build, 'require_bind_now'), \
-                mock.patch.object(build, 'digest', return_value=pins['package_sha256']):
+                mock.patch.object(build, 'require_no_build_identity'), mock.patch.object(build, 'digest', return_value=pins['package_sha256']):
             build.build_crypto(self.root, {}, update=False)
         self.assertFalse(cached.exists())
 
@@ -875,16 +875,35 @@ class PatchEnvironmentTests(TemporaryDirectoryTest):
         self.assertEqual([build.PATCH_ENVIRONMENT], seen)
 
 
+def link_shared(directory, name, *flags, source='int one(void) { return 1; }\n', against=()):
+    """A shared library gcc links from one line of C with the given flags, against the given libraries."""
+    code = directory / f'{name}.c'
+    code.write_text(source)
+    library = directory / f'lib{name}.so'
+    subprocess.run(['/usr/bin/gcc', '-shared', '-fPIC', *flags, '-o', str(library), str(code), *map(str, against)], check=True)
+    return library
+
+
+def external_link_flags():
+    """What the Go library's link hands the external linker, read out of the one argument the build adds to go build."""
+    option, _, value = build.CRYPTO_LINK_FLAGS.partition('=')
+    handed = [part.removeprefix('-extldflags=') for part in value.split() if part.startswith('-extldflags=')]
+    if option != '-ldflags' or len(handed) != 1:
+        raise AssertionError(f'{build.CRYPTO_LINK_FLAGS!r} is not one -ldflags argument holding one -extldflags')
+    return handed[0]
+
+
+def section_names(path):
+    """The names of the sections readelf lists for an object, or for every member of a static archive."""
+    listed = subprocess.run(['readelf', '--wide', '--section-headers', str(path)], capture_output=True, text=True, check=True).stdout
+    return re.findall(r'^\s*\[\s*\d+\]\s+(\.\S+)', listed, re.MULTILINE)
+
+
 class BindNowTests(TemporaryDirectoryTest):
     """Every native library the build makes itself is bound immediately, and the build proves it from the library."""
 
     def link(self, name, *flags, source='int one(void) { return 1; }\n', against=()):
-        """A shared library gcc links from one line of C with the given flags, against the given libraries."""
-        code = self.root / f'{name}.c'
-        code.write_text(source)
-        library = self.root / f'lib{name}.so'
-        subprocess.run(['/usr/bin/gcc', '-shared', '-fPIC', *flags, '-o', str(library), str(code), *map(str, against)], check=True)
-        return library
+        return link_shared(self.root, name, *flags, source=source, against=against)
 
     @staticmethod
     def with_entry(library, tag, value, replacement):
@@ -898,25 +917,28 @@ class BindNowTests(TemporaryDirectoryTest):
         return changed
 
     def test_the_go_library_is_built_with_immediate_binding(self):
+        """On a library gcc links with the very flags the Go link hands the external linker."""
         environment = build.crypto_environment({'PATH': '/usr/bin:/bin'})
         self.assertEqual('/usr/bin:/bin', environment['PATH'])
-        self.assertEqual(['-trimpath', build.CRYPTO_LINK_FLAGS], environment['GOFLAGS'].split())
-        self.assertIn('-z,now', environment['GOFLAGS'])
-        self.assertIn('-z,relro', environment['GOFLAGS'])
+        self.assertEqual('-trimpath', environment['GOFLAGS'])
         self.assertEqual('-s -w', environment['CGO_LDFLAGS'])
+        self.assertIn('-z,relro', external_link_flags())
+        build.require_bind_now(self.link('handed', external_link_flags()))
+        with self.assertRaisesRegex(build.BuildError, 'lazy binding'):
+            build.require_bind_now(self.link('without', external_link_flags().replace('-z,now', '-z,lazy')))
 
     def test_the_go_library_is_built_by_go_build_itself_not_by_its_script(self):
         """The script exports its own GOFLAGS, so run through it the link flags never reach the linker."""
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(build, 'run') as run, \
                 mock.patch.object(build, 'normalise_package'), mock.patch.object(build, 'require_bind_now'), \
-                mock.patch.object(build, 'forget_cached_package'), \
+                mock.patch.object(build, 'require_no_build_identity'), mock.patch.object(build, 'forget_cached_package'), \
                 mock.patch.object(build, 'digest', return_value=build.PINS['proton_cryptography']['package_sha256']):
             build.build_crypto(Path(directory), {'PATH': '/usr/bin:/bin'}, update=False)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertFalse(any('build-go.sh' in ' '.join(map(str, command)) for command in commands))
         builds = [call for call in run.call_args_list if call.args[0][:2] == ['go', 'build']]
         self.assertEqual(['-buildmode=c-shared', '-buildmode=c-archive'], [call.args[0][4] for call in builds])
-        self.assertTrue(all(build.CRYPTO_LINK_FLAGS in call.args[1]['GOFLAGS'] for call in builds))
+        self.assertTrue(all(build.CRYPTO_LINK_FLAGS in call.args[0] and call.args[1]['GOFLAGS'] == '-trimpath' for call in builds))
 
     def test_a_real_library_linked_with_immediate_binding_reads_as_bound(self):
         """On libraries gcc links both ways, so the check reads what the loader reads."""
@@ -950,6 +972,129 @@ class BindNowTests(TemporaryDirectoryTest):
         cut.write_bytes(self.link('whole', '-Wl,-z,now').read_bytes()[:200])
         with self.assertRaisesRegex(build.BuildError, 'run past the end of the file'):
             build.require_bind_now(cut)
+
+
+class CompilerIdentTests(TemporaryDirectoryTest):
+    """The native libraries the build makes carry neither a build ID nor the C compiler's ident."""
+
+    def archive(self, name):
+        """A static archive of two objects gcc compiles, as a c-archive build collects the objects cgo compiles."""
+        members = []
+        for member in ('first', 'second'):
+            code = self.root / f'{member}.c'
+            code.write_text(f'int {member}(void) {{ return 1; }}\n')
+            members.append(self.root / f'{member}.o')
+            subprocess.run(['/usr/bin/gcc', '-c', '-fPIC', '-o', str(members[-1]), str(code)], check=True)
+        archive = self.root / f'lib{name}.a'
+        subprocess.run(['ar', 'rc', str(archive), *map(str, members)], check=True)
+        return archive
+
+    def test_the_external_linker_writes_no_build_id_with_the_flags_the_go_link_hands_it(self):
+        self.assertIn('.note.gnu.build-id', section_names(link_shared(self.root, 'asked', '-Wl,--build-id')))
+        self.assertNotIn('.note.gnu.build-id', section_names(link_shared(self.root, 'handed', '-Wl,--build-id', external_link_flags())))
+
+    def test_the_go_link_is_asked_for_an_empty_build_id(self):
+        self.assertIn('-buildid=', build.CRYPTO_LINK_FLAGS.partition('=')[2].split())
+
+    def test_the_ident_is_removed_from_a_library_and_from_every_member_of_an_archive(self):
+        library = link_shared(self.root, 'made', '-Wl,-z,now')
+        archive = self.archive('made')
+        self.assertEqual(1, section_names(library).count(build.COMPILER_IDENT_SECTION))
+        self.assertEqual(2, section_names(archive).count(build.COMPILER_IDENT_SECTION))
+        linked = section_names(library)
+        for output in (library, archive):
+            build.remove_compiler_ident(output, self.root)
+            self.assertNotIn(build.COMPILER_IDENT_SECTION, section_names(output))
+        self.assertEqual([name for name in linked if name != build.COMPILER_IDENT_SECTION], section_names(library))
+        build.require_bind_now(library)
+        members = subprocess.run(['ar', 't', str(archive)], capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(['first.o', 'second.o'], members)
+
+    def test_the_clients_own_library_is_built_without_a_build_id_or_the_ident_and_bound_as_shipped(self):
+        (self.root / build.NATIVE_SOURCE).parent.mkdir(parents=True)
+        (self.root / build.NATIVE_SOURCE).write_bytes((build.SOURCE_DIR / build.NATIVE_SOURCE).read_bytes())
+        (self.root / 'logs').mkdir()
+        record = build.build_native(self.root)
+        library = self.root / build.NATIVE_OUTPUT / build.NATIVE_LIBRARY
+        self.assertNotIn('.note.gnu.build-id', section_names(library))
+        self.assertNotIn(build.COMPILER_IDENT_SECTION, section_names(library))
+        self.assertEqual(hashlib.sha256(library.read_bytes()).hexdigest(), record['library_sha256'])
+
+    def test_each_output_loses_its_ident_and_is_proved_free_of_both_as_soon_as_it_is_built_and_before_the_package_is_packed(self):
+        steps = []
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(build, 'run', side_effect=lambda command, *_, **__: steps.append(command)), \
+                mock.patch.object(build, 'require_no_build_identity', side_effect=lambda library: steps.append(['proved', str(library)])), \
+                mock.patch.object(build, 'normalise_package'), mock.patch.object(build, 'require_bind_now'), \
+                mock.patch.object(build, 'forget_cached_package'), \
+                mock.patch.object(build, 'digest', return_value=build.PINS['proton_cryptography']['package_sha256']):
+            build.build_crypto(Path(directory), {'PATH': '/usr/bin:/bin'}, update=False)
+        removals = [index for index, step in enumerate(steps) if step[0] == build.OBJCOPY]
+        self.assertEqual([name for _, name in build.CRYPTO_GO_BUILDS], [Path(steps[index][-1]).name for index in removals])
+        for index in removals:
+            self.assertEqual(['go', 'build'], steps[index - 1][:2])
+            self.assertEqual(steps[index - 1][-1], steps[index][-1])
+            self.assertIn(f'--remove-section={build.COMPILER_IDENT_SECTION}', steps[index])
+            self.assertEqual(['proved', steps[index][-1]], steps[index + 1])
+        packed = next(index for index, step in enumerate(steps) if step[:2] == ['dotnet', 'pack'])
+        self.assertLess(max(removals) + 1, packed)
+
+    def test_a_library_or_an_archive_member_holding_the_ident_or_either_build_id_is_refused(self):
+        clean = link_shared(self.root, 'clean', '-Wl,--build-id=none')
+        build.remove_compiler_ident(clean, self.root)
+        build.require_no_build_identity(clean)
+        with self.assertRaisesRegex(build.BuildError, r'libident\.so holds \.comment, which follow'):
+            build.require_no_build_identity(link_shared(self.root, 'ident', '-Wl,--build-id=none'))
+        linked = link_shared(self.root, 'linked', '-Wl,--build-id')
+        build.remove_compiler_ident(linked, self.root)
+        with self.assertRaisesRegex(build.BuildError, r'liblinked\.so holds \.note\.gnu\.build-id, which follow'):
+            build.require_no_build_identity(linked)
+        (self.root / 'note').write_bytes(b'\x00' * 16)
+        stamped = self.root / 'libstamped.so'
+        subprocess.run(['objcopy', '--add-section', f'.note.go.buildid={self.root / "note"}', str(clean), str(stamped)], check=True)
+        with self.assertRaisesRegex(build.BuildError, r'libstamped\.so holds \.note\.go\.buildid, which follow'):
+            build.require_no_build_identity(stamped)
+        archive = self.archive('members')
+        with self.assertRaisesRegex(build.BuildError, r'libmembers\.a holds \.comment, which follow'):
+            build.require_no_build_identity(archive)
+        build.remove_compiler_ident(archive, self.root)
+        build.require_no_build_identity(archive)
+
+    def test_a_file_whose_sections_cannot_be_read_is_refused(self):
+        (self.root / 'libnot.so').write_bytes(b'#!/bin/sh\n')
+        for unreadable in (self.root / 'libnot.so', self.root / 'libabsent.so'):
+            with self.assertRaisesRegex(build.BuildError, 'its sections could not be read'):
+                build.require_no_build_identity(unreadable)
+
+    def test_an_archive_with_one_member_that_cannot_be_read_is_refused_though_every_other_member_is_clean(self):
+        archive = self.archive('partly')
+        build.remove_compiler_ident(archive, self.root)
+        build.require_no_build_identity(archive)
+        (self.root / 'text.o').write_bytes(b'not an object\n')
+        subprocess.run(['ar', 'r', str(archive), str(self.root / 'text.o')], check=True)
+        listed = subprocess.run(['readelf', '--wide', '--section-headers', str(archive)], capture_output=True, text=True, check=False)
+        # readelf fails on the one member and still lists the others' sections, none of them an identity, so only its
+        # exit status tells this archive from a clean one.
+        self.assertNotEqual(listed.returncode, 0)
+        self.assertIn('.text', re.findall(r'^\s*\[\s*\d+\]\s+(\.\S+)', listed.stdout, re.MULTILINE))
+        with self.assertRaisesRegex(build.BuildError, r'libpartly\.a: its sections could not be read'):
+            build.require_no_build_identity(archive)
+
+    def test_a_library_with_no_section_table_is_refused(self):
+        bare = link_shared(self.root, 'bare', '-Wl,--build-id=none')
+        subprocess.run(['objcopy', '--strip-section-headers', str(bare)], check=True)
+        # readelf succeeds on it and lists nothing, so only the empty listing tells it from a library proved clean.
+        self.assertEqual(section_names(bare), [])
+        with self.assertRaisesRegex(build.BuildError, r'libbare\.so: its sections could not be read'):
+            build.require_no_build_identity(bare)
+
+    def test_the_clients_own_library_is_refused_when_its_link_writes_a_build_id(self):
+        (self.root / build.NATIVE_SOURCE).parent.mkdir(parents=True)
+        (self.root / build.NATIVE_SOURCE).write_bytes((build.SOURCE_DIR / build.NATIVE_SOURCE).read_bytes())
+        (self.root / 'logs').mkdir()
+        with mock.patch.object(build, 'C_FLAGS', tuple(flag for flag in build.C_FLAGS if flag != '-Wl,--build-id=none')):
+            with self.assertRaisesRegex(build.BuildError, r'holds \.note\.gnu\.build-id'):
+                build.build_native(self.root)
 
 
 class ControlRecordTests(TemporaryDirectoryTest):
@@ -1239,7 +1384,7 @@ class RuntimeChannelTests(unittest.TestCase):
                 self.assertEqual((record['read'], record['accepted_runtime']), (False, '10.0.14'))
 
     def test_the_pinned_runtime_is_the_one_its_sdk_carries(self):
-        self.assertEqual((build.PINS['dotnet']['sdk'], build.PINS['dotnet']['runtime']), ('10.0.404', '10.0.15'))
+        self.assertEqual((build.PINS['dotnet']['sdk'], build.PINS['dotnet']['runtime']), ('10.0.405', '10.0.16'))
         self.assertIn(build.PINS['dotnet']['sdk'], build.PINS['dotnet']['archive'])
         self.assertIn(build.PINS['dotnet']['sdk'], build.PINS['dotnet']['url'])
 

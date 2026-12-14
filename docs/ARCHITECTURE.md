@@ -55,7 +55,7 @@ Service data lives under `/var/lib/drive-linux`. The session store retains accou
 
 ## Build and verification
 
-[build.py](../build/build.py), `prepare_vendor`, fetches Proton's three archives by commit from GitHub's API and checks their hashes and extracted Git trees. [Pins](../build/pins.json) also bind the toolchains, the patches and the packed cryptography package, and [locks](../locks/) bind every other package. A receipt identifies the build's inputs and outputs.
+[build.py](../build/build.py), `prepare_vendor`, fetches Proton's three archives by commit from GitHub's API and checks their hashes and extracted Git trees. [Pins](../build/pins.json) also bind the toolchains, the patches and the packed cryptography package, and [locks](../locks/) bind every other package. A receipt identifies the build's inputs and outputs. The build compiles Proton's cryptography library, shared and static, and the client's own `libdrivelinux_altstack.so` without a build ID, removes the C compiler's ident from each output and from every member of the static archive, and refuses one that still holds an ident or build ID. A distribution's compiler package revision therefore does not reach the pinned cryptography digest through them. Native libraries that NuGet packages supply also ship in the package, and the build does not link them. See `CRYPTO_LINK_FLAGS`, `remove_compiler_ident` and `require_no_build_identity` in [build.py](../build/build.py).
 
 From the repository root, `python3 build/build.py` builds into `~/.cache/proton-drive-linux-build/`, leaving the `.deb` and `receipt.json` there. The build checks Microsoft's runtime channel before compiling: a newer security release or an unreadable channel stops it unless `--accept-runtime <pinned version>` explicitly accepts the pinned runtime. See `check_runtime_channel` in [build.py](../build/build.py).
 
@@ -69,7 +69,7 @@ An SSH-signed tag named `v<version>` triggers [release.yml](../.github/workflows
 
 The workflow builds through `build.py` on GitHub's `ubuntu-24.04` runner, attests the `.deb` and receipt, then publishes the release. A fork uses the same mechanism after replacing the trust root with its own repository, workflow and signer. Each release page carries the `.deb`, `receipt.json` binding build inputs and output digests, `attestation.sigstore.json`, Proton's three pinned source archives and the cryptography patch, alongside GitHub's source archives of the tag.
 
-The downloaded package verifies with `gh attestation verify proton-drive-linux_1.5.0_amd64.deb --repo nshah1d/linux-client-for-proton-drive`; adding `--bundle attestation.sigstore.json` uses the accompanying downloaded bundle. Two builds of the same tree differ in bytes, because Proton's SDK generates its logging members in a varying order, so the receipt binds the bytes of the build it describes.
+The downloaded package verifies with `gh attestation verify proton-drive-linux_1.5.1_amd64.deb --repo nshah1d/linux-client-for-proton-drive`; adding `--bundle attestation.sigstore.json` uses the accompanying downloaded bundle. Two builds of the same tree differ in bytes, because Proton's SDK generates its logging members in a varying order and because `build_identity` and `build_solution` pass each build's own identity to the client's projects as `DriveLinuxBuild`, which [Directory.Build.props](../src/Directory.Build.props) reads into the assemblies' informational version, so the client's assemblies carry the identity of the build that made them and the receipt binds the bytes of the build it describes.
 
 ---
 
