@@ -36,11 +36,22 @@ ABOVE_EXISTING = (
     '                ?? throw new RootRegistrationException($"Couldn\'t locate the Proton Drive folder that syncs with {root.Binding.Path} to check that the folders are separate");\n'
     '            if (aboveExisting.Contains(remoteRootId, StringComparer.Ordinal))')
 
-LISTING_CALL = ('mayBeForming(directory.Id, name, entry.HasBirthTime ? entry.CreatedUtc : null, listedNames, '
-                '() => ReadIdentity(directory.Handle, name, entry))')
+LISTING_CALL = ('mayBeForming(directory.Id, name, entry.HasBirthTime ? entry.CreatedUtc : null, '
+                'sibling => listedNames.Contains(sibling) && MayBeFile(directory.Handle, sibling), () => ReadIdentity(directory.Handle, name, entry))')
 LISTING_RULE = ('if (entry.IsRegularFile && (MayBeForming is { } mayBeForming\n'
                 f'                ? {LISTING_CALL}\n'
                 '                : Forming.IsHeld(directory.Id, name)))')
+
+RE_READ_ASKED = '        _rescan |= unread || colliding > 0;\n'
+COLLIDING_NAMES = 'present.RemoveAll(item => item.Siblings?.CollidesByCase(item.Entry.Name!) == true)'
+STILL_WATCHED = '                    if (_directoryByWatch.ContainsKey(directory.Watch))\n'
+UNREAD_NAME = '                        unread = true;\n                        break;\n'
+GIVEN_UP = (f'                        if (!({NEVER}))\n'
+            '                        {\n'
+            '                            _rescan = true;\n'
+            '                            return [];\n'
+            '                        }\n\n'
+            '                        break;\n')
 
 ARGUMENT_CATCH = 'catch (Exception exception) when (exception is InvalidOperationException or FormatException or System.Text.Json.JsonException)'
 ROW_CATCH = (
@@ -60,10 +71,10 @@ CONTROLS = [
        f'reached = file => !({NEVER}) || (pairs.TryGetValue(file.Id, out var remoteId) && remoteId == entry.Id);')],
      'DriveLinux.Sync.Tests', ['EchoOfTheClientsOwnRemovalLeavesTheFileNowAtThatPath']),
     ('new_file_reported_while_formed', 'DriveLinux.Local/InotifyEventLog.cs',
-     [('Resolve(HoldNewFiles(touched))', f'Resolve({NEVER} ? HoldNewFiles(touched) : touched)')],
+     [('Resolve(HoldNewFiles(touched), unrepresentable)', f'Resolve({NEVER} ? HoldNewFiles(touched) : touched, unrepresentable)')],
      'DriveLinux.Sync.Tests', ['SaveWhoseTemporaryFileAPassReadsWhileOpenStaysAnEdit', 'BurstOfSavesEachReadMidWayEndsAsOneEditedNode']),
     ('new_file_reported_while_formed_watcher', 'DriveLinux.Local/InotifyEventLog.cs',
-     [('Resolve(HoldNewFiles(touched))', f'Resolve({NEVER} ? HoldNewFiles(touched) : touched)')],
+     [('Resolve(HoldNewFiles(touched), unrepresentable)', f'Resolve({NEVER} ? HoldNewFiles(touched) : touched, unrepresentable)')],
      'DriveLinux.Local.Tests', ['NewFileIsHeldWhileItsWriterHasItOpen', 'SavesTemporaryFileIsNeverReportedAndItsRenameReplacesTheOriginal', 'ClosedFileNamedAfterASiblingIsReportedOnceQuiet']),
     ('commit_recorded_only_at_its_revision', 'DriveLinux.Sync/AttemptGuard.cs',
      [('return removedByClient?.Invoke(commit.ResultId) == true;', f'return {NEVER} && removedByClient?.Invoke(commit.ResultId) == true;'),
@@ -133,9 +144,84 @@ CONTROLS = [
      [('            if (_client.Forming.IsHeld(directoryId, name))\n', f'            if ({NEVER} && _client.Forming.IsHeld(directoryId, name))\n')],
      'DriveLinux.Local.Tests', ['AListingLeavesOutAFileHeldOpenPastTheQuiet']),
     ('listing_ignores_the_save_rule', 'DriveLinux.Local/InotifyEventLog.cs',
-     [('            var candidate = listed ? ExtendsSibling(directoryId, name) : held || Extends(name, sibling => sibling != name && listedNames.Contains(sibling));\n',
-       f'            var candidate = {NEVER} && (listed ? ExtendsSibling(directoryId, name) : held || Extends(name, sibling => sibling != name && listedNames.Contains(sibling)));\n')],
+     [('            var candidate = listed ? ExtendsSibling(directoryId, name) : held || Extends(name, sibling => sibling != name && isListedFile(sibling));\n',
+       f'            var candidate = {NEVER} && (listed ? ExtendsSibling(directoryId, name) : held || Extends(name, sibling => sibling != name && isListedFile(sibling)));\n')],
      'DriveLinux.Local.Tests', ['AListingLeavesOutASaveTemporaryTheWatcherHasNotReadWhateverItsAge']),
+    ('drain_given_up_at_a_hard_link', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(UNREAD_NAME, GIVEN_UP)],
+     'DriveLinux.Local.Tests', ['ADirectoryCreatedBesideAHardLinkIsWatched', 'AFileReplacedBesideAHardLinkReportsTheOldObjectAwayBeforeTheNewOne']),
+    ('drain_given_up_at_a_hard_link_through_the_engine', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(UNREAD_NAME, GIVEN_UP)],
+     'DriveLinux.Sync.Tests', ['AFolderCreatedBesideAHardLinkReachesTheRemoteWhole', 'AFileWrittenAgainBeneathAFolderWithAHardLinkKeepsItsNode']),
+    ('drain_given_up_at_a_case_collision', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(RE_READ_ASKED, RE_READ_ASKED + f'        if (colliding > 0 && !({NEVER}))\n        {{\n            return [];\n        }}\n')],
+     'DriveLinux.Local.Tests', ['ADirectoryCreatedBesideACaseCollisionIsWatched']),
+    ('drain_given_up_at_an_invalid_name', 'DriveLinux.Local/InotifyEventLog.cs',
+     [('            if (!lost && Resolve(HoldNewFiles(touched), unrepresentable) is { } entries)\n',
+       f'            _rescan |= unrepresentable;\n            if (!lost && (unrepresentable && !({NEVER}) ? [] : Resolve(HoldNewFiles(touched), unrepresentable)) is {{ }} entries)\n')],
+     'DriveLinux.Local.Tests', ['ADirectoryCreatedBesideAnInvalidNameIsWatched']),
+    ('invalid_name_taken_for_read', 'DriveLinux.Local/InotifyEventLog.cs',
+     [('Resolve(HoldNewFiles(touched), unrepresentable)', f'Resolve(HoldNewFiles(touched), unrepresentable && {NEVER})')],
+     'DriveLinux.Local.Tests', ['AFileMissingBesideAnInvalidNameKeepsItsContentBaseline', 'ADirectoryCreatedBesideAnInvalidNameIsWatched', 'NamesTheEntriesCannotCarryAskForAReRead']),
+    ('drain_failed_by_a_refused_open', 'DriveLinux.Local/LinuxFileSystemClient.cs',
+     [('            catch (LinuxCallException exception) when (exception.Errno is Linux.EACCES or Linux.EPERM)\n            {\n                return EntryReading.NeedsListing;\n',
+       f'            catch (LinuxCallException exception) when ({NEVER} && exception.Errno is Linux.EACCES or Linux.EPERM)\n            {{\n                return EntryReading.NeedsListing;\n')],
+     'DriveLinux.Local.Tests', ['ADirectoryCreatedBesideAFileThatCannotBeOpenedIsWatched']),
+    ('events_of_a_failed_drain_lost', 'DriveLinux.Local/InotifyEventLog.cs',
+     [('                _rebuild = true;\n                throw;\n', f'                _rebuild |= {NEVER};\n                throw;\n')],
+     'DriveLinux.Local.Tests', ['ADirectoryCreatedInADrainThatFailsIsWatchedByTheNext']),
+    ('unread_name_asks_for_no_re_read', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(RE_READ_ASKED, f'        _rescan |= (unread && {NEVER}) || colliding > 0;\n')],
+     'DriveLinux.Local.Tests', ['NamesTheEntriesCannotCarryAskForAReRead', 'ADirectoryCreatedBesideAHardLinkIsWatched', 'ADirectoryCreatedBesideAnInvalidNameIsWatched']),
+    ('case_collision_asks_for_no_re_read', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(RE_READ_ASKED, f'        _rescan |= unread || (colliding > 0 && {NEVER});\n')],
+     'DriveLinux.Local.Tests', ['NamesTheEntriesCannotCarryAskForAReRead', 'ADirectoryCreatedBesideACaseCollisionIsWatched']),
+    ('case_collision_reported_as_a_change', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(COLLIDING_NAMES, COLLIDING_NAMES.replace('item => ', f'item => {NEVER} && '))],
+     'DriveLinux.Local.Tests', ['NamesTheEntriesCannotCarryAskForAReRead', 'ADirectoryCreatedBesideACaseCollisionIsWatched', 'TwoFilesCreatedAtNamesThatCollideByCaseAreBothLeftToTheListing']),
+    ('first_of_two_colliding_names_reported', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(COLLIDING_NAMES, COLLIDING_NAMES.replace('item => ', f'item => ({NEVER} || !ReferenceEquals(item.Entry, present[0].Entry)) && '))],
+     'DriveLinux.Local.Tests', ['TwoFilesCreatedAtNamesThatCollideByCaseAreBothLeftToTheListing']),
+    ('object_behind_an_unread_name_taken_for_gone', 'DriveLinux.Local/InotifyEventLog.cs',
+     [('        if (!unread)\n', f'        if (!unread || !({NEVER}))\n')],
+     'DriveLinux.Local.Tests', ['AFileRenamedAndHardLinkedKeepsItsContentBaseline', 'AFileMissingBesideAnInvalidNameKeepsItsContentBaseline', 'ADirectoryMovedToANameThatCannotBeReadStaysWatched']),
+    ('file_in_a_moved_directory_reported_away', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(STILL_WATCHED, STILL_WATCHED.replace('if (', f'if ({NEVER} && '))],
+     'DriveLinux.Local.Tests', ['AFileWrittenInADirectoryThatThenLeavesIsNotReportedAwayByItself']),
+    ('file_in_a_moved_directory_reported_away_through_the_engine', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(STILL_WATCHED, STILL_WATCHED.replace('if (', f'if ({NEVER} && '))],
+     'DriveLinux.Sync.Tests', ['AFolderFoundAgainAfterItsDepartureWasReadKeepsItsFiles']),
+    ('change_in_a_moved_directory_dropped', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(STILL_WATCHED + '                    {\n                        unread = true;\n', STILL_WATCHED + f'                    {{\n                        unread |= {NEVER};\n')],
+     'DriveLinux.Sync.Tests', ['AFolderFoundAgainAfterItsDepartureWasReadKeepsItsFiles']),
+    ('deleted_directory_taken_for_moved', 'DriveLinux.Local/InotifyEventLog.cs',
+     [(STILL_WATCHED, STILL_WATCHED.replace('if (', f'if (!({NEVER}) || '))],
+     'DriveLinux.Local.Tests', ['DeletedTreeReportsItsObjectsAwayWithoutAReRead']),
+    ('directory_moved_into_a_new_one_unwatched', 'DriveLinux.Local/InotifyEventLog.cs',
+     [('                else if (!placed.Contains(child.Id))\n', f'                else if (!placed.Contains(child.Id) || !({NEVER}))\n')],
+     'DriveLinux.Local.Tests', ['ADirectoryMovedIntoANewOneStaysWatched']),
+    ('directory_moved_into_a_new_one_unwatched_through_the_engine', 'DriveLinux.Local/InotifyEventLog.cs',
+     [('                else if (!placed.Contains(child.Id))\n', f'                else if (!placed.Contains(child.Id) || !({NEVER}))\n')],
+     'DriveLinux.Sync.Tests', ['AFolderMovedIntoANewOneKeepsItsNodesAndGoesOnSynchronising']),
+    ('save_shown_once_its_original_is_gone', 'DriveLinux.Local/LinuxFileSystemClient.cs',
+     [('        catch (LinuxCallException)\n        {\n            return true;\n        }\n', f'        catch (LinuxCallException)\n        {{\n            return {NEVER};\n        }}\n')],
+     'DriveLinux.Local.Tests', ['ASaveNamedFileIsLeftOutThoughItsOriginalIsGoneSinceTheListingReadIt']),
+    ('names_read_before_the_watch_is_placed', 'DriveLinux.Local/LinuxFileSystemClient.cs',
+     [('                open.Push((child, null));\n', '                open.Push((child, Linux.ReadDirectory(child.Handle)));\n')],
+     'DriveLinux.Local.Tests', ['TheWalkReadsADirectorysNamesOnlyAfterHandingItOver']),
+    ('starting_directorys_names_read_before_its_watch_is_placed', 'DriveLinux.Local/LinuxFileSystemClient.cs',
+     [('            open.Push((start, null));\n', '            open.Push((start, Linux.ReadDirectory(start.Handle)));\n')],
+     'DriveLinux.Local.Tests', ['TheWalkReadsADirectorysNamesOnlyAfterHandingItOver']),
+    ('file_named_after_a_directory_left_out', 'DriveLinux.Local/LinuxFileSystemClient.cs',
+     [('            return !Linux.StatEntry(directory, Encoding.UTF8.GetBytes(name)).IsDirectory;\n',
+       f'            return !({NEVER}) || !Linux.StatEntry(directory, Encoding.UTF8.GetBytes(name)).IsDirectory;\n')],
+     'DriveLinux.Local.Tests', ['AFileNamedAfterADirectoryBesideItIsListed']),
+    ('name_never_listed_taken_for_an_original', 'DriveLinux.Local/LinuxFileSystemClient.cs',
+     [('sibling => listedNames.Contains(sibling) && ', f'sibling => (!({NEVER}) || listedNames.Contains(sibling)) && ')],
+     'DriveLinux.Local.Tests', ['ASaveNamedFileAListingLeftOutIsReadByTheWatcher']),
+    ('name_left_out_of_a_directory_never_read', 'DriveLinux.Local/InotifyEventLog.cs',
+     [('|| !_directories.ContainsKey(directoryId))', f'|| ({NEVER} && !_directories.ContainsKey(directoryId)))')],
+     'DriveLinux.Local.Tests', ['AListingOfADirectoryTheWatcherDoesNotHoldLeavesNothingOut']),
     ('hold_hidden_before_its_directory_is_listed', 'DriveLinux.Local/InotifyEventLog.cs',
      [('if (_listed.Contains(key.DirectoryId))', f'if (!({NEVER}) || _listed.Contains(key.DirectoryId))')],
      'DriveLinux.Local.Tests', ['AFileHeldBeforeItsDirectoryWasListedStaysInListings']),

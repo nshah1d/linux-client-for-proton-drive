@@ -1,3 +1,4 @@
+using DriveLinux.Local.Native;
 using DriveLinux.Testing;
 using Proton.Drive.Sdk.Sync.Shared.FileSystem;
 using Xunit;
@@ -327,6 +328,300 @@ public sealed class WatcherTests
 
         Os.FileWithRawName(tree.Full("raw"), [0x62, 0xFE]);
         Assert.Equal(EventLogChangeType.Skipped, Assert.Single(await DrainAsync(watcher, batches)).ChangeType);
+    }
+
+    /// <summary>
+    /// A hard link asks for a re-read and costs the drain's other names nothing: a directory created in the same drain is
+    /// reported and watched, with everything beneath it, and reports from then on.
+    /// </summary>
+    [Fact]
+    public Task ADirectoryCreatedBesideAHardLinkIsWatched() =>
+        ADirectoryCreatedInTheSameDrainIsWatchedAsync(tree => Os.HardLink(tree.Full("a/f.txt"), tree.Full("a/g.txt")));
+
+    /// <summary>A name that collides with another by case costs a directory created in the same drain nothing either.</summary>
+    [Fact]
+    public Task ADirectoryCreatedBesideACaseCollisionIsWatched() =>
+        ADirectoryCreatedInTheSameDrainIsWatchedAsync(tree => tree.Write("a/F.txt", "F"));
+
+    /// <summary>A name that is not valid UTF-8 costs a directory created in the same drain nothing either.</summary>
+    [Fact]
+    public Task ADirectoryCreatedBesideAnInvalidNameIsWatched() =>
+        ADirectoryCreatedInTheSameDrainIsWatchedAsync(tree => Os.FileWithRawName(tree.Full("a"), [0x62, 0xFE]));
+
+    /// <summary>A file whose open is refused for want of permission costs a directory created in the same drain nothing either.</summary>
+    [Theory]
+    [InlineData(Linux.EACCES)]
+    [InlineData(Linux.EPERM)]
+    public Task ADirectoryCreatedBesideAFileThatCannotBeOpenedIsWatched(int refusal) =>
+        ADirectoryCreatedInTheSameDrainIsWatchedAsync(tree =>
+        {
+            tree.Client.RefusedOpen = path => path == "a/locked.txt" ? refusal : null;
+            tree.Write("a/locked.txt", "l");
+        });
+
+    /// <summary>
+    /// A drain that fails part-way loses the events it had read, so the next one places the watches again and asks for a
+    /// re-read: a directory created in the failed drain is watched all the same.
+    /// </summary>
+    [Fact]
+    public async Task ADirectoryCreatedInADrainThatFailsIsWatchedByTheNext()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+
+        tree.Client.RefusedOpen = path => path == "a/broken.txt" ? Linux.EIO : null;
+        tree.Write("a/broken.txt", "b");
+        Directory.CreateDirectory(tree.Full("new/inner"));
+        await Assert.ThrowsAsync<LinuxCallException>(watcher.GetEventsAsync);
+
+        tree.Client.RefusedOpen = null;
+        Assert.Equal(EventLogChangeType.Skipped, Assert.Single(await DrainAsync(watcher, batches)).ChangeType);
+        Assert.Equal(4, watcher.WatchCount);
+    }
+
+    /// <summary>
+    /// A file replaced beside a hard link is reported as in any drain, the old object away before the new one arrives. The
+    /// listing of their directory is refused while the link stands, so nothing else would tell the engine of it.
+    /// </summary>
+    [Fact]
+    public async Task AFileReplacedBesideAHardLinkReportsTheOldObjectAwayBeforeTheNewOne()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        tree.Write("a/x.txt", "one");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var before = await tree.FileInfoAsync("a/x.txt");
+
+        Os.HardLink(tree.Full("a/f.txt"), tree.Full("a/g.txt"));
+        var replacement = Path.Combine(tree.Container, "replacement");
+        await File.WriteAllTextAsync(replacement, "two", Cancel);
+        File.Move(replacement, tree.Full("a/x.txt"), overwrite: true);
+
+        var entries = await DrainAsync(watcher, batches);
+        var after = await tree.FileInfoAsync("a/x.txt");
+        Assert.NotEqual(before.Id, after.Id);
+        Assert.Collection(
+            entries,
+            gone => Assert.Equal((EventLogChangeType.DeletedOrMovedFrom, before.Id), (gone.ChangeType, gone.Id)),
+            arrived => Assert.Equal((EventLogChangeType.ChangedOrMoved, after.Id), (arrived.ChangeType, arrived.Id)),
+            reread => Assert.Equal(EventLogChangeType.Skipped, reread.ChangeType));
+    }
+
+    /// <summary>
+    /// A directory moved into one created in the same drain raises no event at its new place, which the watcher does not
+    /// watch yet. The walk that watches the new directory meets it there, so it stays watched and keeps reporting.
+    /// </summary>
+    [Fact]
+    public async Task ADirectoryMovedIntoANewOneStaysWatched()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/sub/inner/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        Assert.Equal(4, watcher.WatchCount);
+
+        Directory.CreateDirectory(tree.Full("b"));
+        Directory.Move(tree.Full("a/sub"), tree.Full("b/sub"));
+        await DrainAsync(watcher, batches);
+        Assert.Equal(5, watcher.WatchCount);
+        await ReadAllAsync(tree);
+
+        tree.Write("b/sub/inner/x.txt", "x");
+        Assert.Equal("b/sub/inner/x.txt", Assert.Single(await DrainAsync(watcher, batches)).Path);
+    }
+
+    /// <summary>
+    /// A directory moved to a name that cannot be read is missing from its old place and found at no other, so it stays
+    /// watched. The next change inside it is met at a path that no longer leads there, which places every watch again.
+    /// </summary>
+    [Fact]
+    public async Task ADirectoryMovedToANameThatCannotBeReadStaysWatched()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/sub/f.txt", "f");
+        Directory.CreateDirectory(tree.Full("b"));
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        Assert.Equal(4, watcher.WatchCount);
+
+        tree.Client.RefusedOpen = path => path == "b/sub" ? Linux.EACCES : null;
+        Directory.Move(tree.Full("a/sub"), tree.Full("b/sub"));
+        await DrainAsync(watcher, batches);
+        Assert.Equal(4, watcher.WatchCount);
+
+        tree.Client.RefusedOpen = null;
+        tree.Write("b/sub/x.txt", "x");
+        Assert.Equal(EventLogChangeType.Skipped, Assert.Single(await DrainAsync(watcher, batches)).ChangeType);
+        await ReadAllAsync(tree);
+        tree.Write("b/sub/y.txt", "y");
+        Assert.Equal("b/sub/y.txt", Assert.Single(await DrainAsync(watcher, batches)).Path);
+    }
+
+    /// <summary>
+    /// A file renamed and then given a second name is missing from its old name and unread at its new ones, so the drain
+    /// cannot tell whether it is gone: its content baseline stays for the listing that next describes it.
+    /// </summary>
+    [Fact]
+    public async Task AFileRenamedAndHardLinkedKeepsItsContentBaseline()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+
+        File.Move(tree.Full("a/f.txt"), tree.Full("a/moved.txt"));
+        Os.HardLink(tree.Full("a/moved.txt"), tree.Full("a/second.txt"));
+        await DrainAsync(watcher, batches);
+
+        Assert.NotNull(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// A file missing in a drain that met a name that is not valid UTF-8 may be the one behind that name, so its content
+    /// baseline stays as well.
+    /// </summary>
+    [Fact]
+    public async Task AFileMissingBesideAnInvalidNameKeepsItsContentBaseline()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+
+        File.Delete(tree.Full("a/f.txt"));
+        Os.FileWithRawName(tree.Full("a"), [0x62, 0xFE]);
+        await DrainAsync(watcher, batches);
+
+        Assert.NotNull(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// A file written in a directory that then leaves went with it, so it is not reported away by itself: the directory's
+    /// departure is, with a re-read that finds the file if the directory is still in the root, and its content baseline stays.
+    /// </summary>
+    [Fact]
+    public async Task AFileWrittenInADirectoryThatThenLeavesIsNotReportedAwayByItself()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/sub/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var directory = await tree.DirectoryInfoAsync("a/sub");
+        var file = await tree.FileInfoAsync("a/sub/f.txt");
+
+        tree.Write("a/sub/f.txt", "g");
+        Directory.Move(tree.Full("a/sub"), Path.Combine(tree.Container, "outside"));
+
+        var entries = await DrainAsync(watcher, batches);
+        Assert.Equal([EventLogChangeType.DeletedOrMovedFrom, EventLogChangeType.Skipped], entries.Select(entry => entry.ChangeType));
+        Assert.Equal(directory.Id, entries[0].Id);
+        Assert.NotNull(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// Two files created in one drain at names that collide by case are both left to the listing, the one read first
+    /// included, since neither can be told from the other by name on Proton.
+    /// </summary>
+    [Fact]
+    public async Task TwoFilesCreatedAtNamesThatCollideByCaseAreBothLeftToTheListing()
+    {
+        using var tree = new TestTree();
+        tree.Write("case/other.txt", "o");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+
+        tree.Write("case/notes.txt", "n");
+        tree.Write("case/NOTES.txt", "N");
+
+        Assert.Equal(EventLogChangeType.Skipped, Assert.Single(await DrainAsync(watcher, batches)).ChangeType);
+    }
+
+    /// <summary>
+    /// The walk that places the watches hands a directory over before it reads the directory's names, so one created
+    /// inside it while its watch is placed is met.
+    /// </summary>
+    [Fact]
+    public void TheWalkReadsADirectorysNamesOnlyAfterHandingItOver()
+    {
+        using var tree = new TestTree();
+
+        var met = new List<string>();
+        foreach (var directory in tree.Client.Directories(string.Empty, tree.RootId))
+        {
+            met.Add(directory.Name);
+            if (met.Count <= 2)
+            {
+                Directory.CreateDirectory(Path.Combine(tree.RootPath, directory.RelativePath, "late"));
+            }
+        }
+
+        Assert.Equal([string.Empty, "late", "late"], met);
+    }
+
+    /// <summary>
+    /// A save names its temporary file after a file, never after a directory, so a file whose name extends the name of a
+    /// directory beside it is shown by its directory's first listing.
+    /// </summary>
+    [Fact]
+    public async Task AFileNamedAfterADirectoryBesideItIsListed()
+    {
+        using var tree = new TestTree();
+        tree.Write("d/slice/part.txt", "p");
+        tree.Write("d/slice.mjs", "s");
+        using var watcher = new InotifyEventLog(tree.Client, volumeId: 1) { EngineHoldsName = (_, _) => false };
+        watcher.Enable();
+        await watcher.GetEventsAsync();
+
+        Assert.Contains(await tree.ListAsync(await tree.DirectoryInfoAsync("d")), child => child.Name == "slice.mjs");
+    }
+
+    /// <summary>
+    /// A save's temporary file is left out of its directory's first listing though the file it is named after is gone
+    /// again by the time the listing judges it, since a name gone since the listing read it still counts as a file's.
+    /// </summary>
+    [Fact]
+    public async Task ASaveNamedFileIsLeftOutThoughItsOriginalIsGoneSinceTheListingReadIt()
+    {
+        using var tree = new TestTree();
+        tree.Write("d/notes.md", "one");
+        tree.Write("d/notes.md.tmp.1", "two");
+        using var watcher = new InotifyEventLog(tree.Client, volumeId: 1) { EngineHoldsName = (_, _) => false };
+        watcher.Enable();
+        await watcher.GetEventsAsync();
+        var directory = await tree.DirectoryInfoAsync("d");
+
+        var judge = tree.Client.MayBeForming!;
+        tree.Client.MayBeForming = (directoryId, name, born, isListedFile, identity) =>
+        {
+            File.Delete(tree.Full("d/notes.md"));
+            return judge(directoryId, name, born, isListedFile, identity);
+        };
+
+        Assert.DoesNotContain(await tree.ListAsync(directory), child => child.Name == "notes.md.tmp.1");
+    }
+
+    /// <summary>
+    /// A name a listing leaves out is read at the watcher's next drain, which can read only a directory the watcher holds,
+    /// so a listing of any other directory leaves nothing out.
+    /// </summary>
+    [Fact]
+    public async Task AListingOfADirectoryTheWatcherDoesNotHoldLeavesNothingOut()
+    {
+        using var tree = new TestTree();
+        using var watcher = await ReadyAsync(tree);
+        watcher.EngineHoldsName = (_, _) => false;
+
+        tree.Write("d/notes.md", "one");
+        tree.Write("d/notes.md.bak", "copy");
+
+        var listed = (await tree.ListAsync(await tree.DirectoryInfoAsync("d"))).Select(child => child.Name).ToList();
+        Assert.Contains("notes.md", listed);
+        Assert.Contains("notes.md.bak", listed);
     }
 
     /// <summary>A file system mounted inside a watched directory reports nothing and removes nothing.</summary>
@@ -887,6 +1182,31 @@ public sealed class WatcherTests
         var watcher = Started(tree, out _);
         await ReadAllAsync(tree);
         return watcher;
+    }
+
+    /// <summary>
+    /// Creates a directory inside another in the drain that meets a name no entry can carry, made by
+    /// <paramref name="obstruct"/> in the folder <c>a</c>, and requires both to be watched and to report from then on.
+    /// </summary>
+    private static async Task ADirectoryCreatedInTheSameDrainIsWatchedAsync(Action<TestTree> obstruct)
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+
+        obstruct(tree);
+        Directory.CreateDirectory(tree.Full("new/inner"));
+
+        Assert.Collection(
+            await DrainAsync(watcher, batches),
+            created => Assert.Equal((EventLogChangeType.ChangedOrMoved, "new"), (created.ChangeType, created.Path)),
+            reread => Assert.Equal(EventLogChangeType.Skipped, reread.ChangeType));
+        Assert.Equal(4, watcher.WatchCount);
+        await ReadAllAsync(tree);
+
+        tree.Write("new/inner/x.txt", "x");
+        Assert.Equal("new/inner/x.txt", Assert.Single(await DrainAsync(watcher, batches)).Path);
     }
 
     private static List<IReadOnlyCollection<EventLogEntry<long>>> Collect(InotifyEventLog watcher)

@@ -41,9 +41,10 @@ namespace DriveLinux.Local;
 /// lists a directory, a file at a name the watcher has not seen there is left to the listing, since it may have replaced
 /// an object the engine knows at that name, which reported alone it would stand beside. A name that is not
 /// valid UTF-8, a name that collides with another by case, or an entry that needs a listing's hold rules is a matter
-/// for those rules alone, so it reports the skipped entry with the watches left in place. Where the watches cannot all
-/// be placed, for instance because the user's watch limit is reached, the source reports why
-/// through <see cref="Degraded"/>, and the driver refuses the root rather than watching part of it.
+/// for those rules alone, so the skipped entry is reported for it, after the entries of the drain's other names and with
+/// the watches left in place. Where the watches cannot all be placed, for instance because the user's watch limit is
+/// reached, the source reports why through <see cref="Degraded"/>, and the driver refuses the root rather than watching
+/// part of it.
 /// </para>
 /// </remarks>
 public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
@@ -332,7 +333,17 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                 return Task.CompletedTask;
             }
 
-            entries = Drain();
+            try
+            {
+                entries = Drain();
+            }
+            catch
+            {
+                // The events a failed drain had read are in no queue any more, so the watches are placed again and the root
+                // read whole at the next detection, which finds whatever they said.
+                _rebuild = true;
+                throw;
+            }
         }
 
         if (entries.Count > 0)
@@ -387,8 +398,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
             }
 
             _leftOut.Clear();
-            var (entries, rebuild) = lost ? (null, true) : unrepresentable ? (null, false) : Resolve(HoldNewFiles(touched));
-            if (entries is not null)
+            if (!lost && Resolve(HoldNewFiles(touched), unrepresentable) is { } entries)
             {
                 if (!_rescan)
                 {
@@ -401,8 +411,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                 return entries;
             }
 
-            _rebuild = rebuild;
-            _rescan = true;
+            _rebuild = true;
         }
 
         if (_rebuild)
@@ -683,14 +692,15 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
     /// unless the store holds it. Elsewhere the store's answer decides, the name left out only when the store holds nothing
     /// of it; where the store cannot answer, only a file proved new since the watches is, seen created while held or born
     /// after every watch was in place. A name left out that the watcher does not hold is read at its next drain, so the
-    /// watcher's own rules hold or report it.
+    /// watcher's own rules hold or report it. A drain reads only names in directories the watcher holds, so a listing of
+    /// any other directory leaves nothing out.
     /// </summary>
     /// <param name="directoryId">The identity of the directory being listed.</param>
     /// <param name="name">The file's name in that directory.</param>
     /// <param name="born">The file's birth time, or null where the file system records none, which never proves it new.</param>
-    /// <param name="listedNames">The names the listing found in the directory, which a save's temporary name is matched against.</param>
+    /// <param name="isListedFile">Whether a name may be that of a file the listing read, which a save's temporary name is matched against.</param>
     /// <param name="identity">Reads the file's identity, which opens it, so it is asked only for a file about to be left out.</param>
-    private bool MayBeForming(long directoryId, string name, DateTime? born, IReadOnlySet<string> listedNames, Func<long?> identity)
+    private bool MayBeForming(long directoryId, string name, DateTime? born, Func<string, bool> isListedFile, Func<long?> identity)
     {
         lock (_gate)
         {
@@ -699,7 +709,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                 return !EngineHoldsFile(identity);
             }
 
-            if (KnowsChild(directoryId, name))
+            if (KnowsChild(directoryId, name) || !_directories.ContainsKey(directoryId))
             {
                 return false;
             }
@@ -707,7 +717,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
             var key = (directoryId, name);
             var held = _held.TryGetValue(key, out var hold);
             var listed = _listed.Contains(directoryId);
-            var candidate = listed ? ExtendsSibling(directoryId, name) : held || Extends(name, sibling => sibling != name && listedNames.Contains(sibling));
+            var candidate = listed ? ExtendsSibling(directoryId, name) : held || Extends(name, sibling => sibling != name && isListedFile(sibling));
             if (!candidate)
             {
                 return false;
@@ -793,14 +803,19 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
     }
 
     /// <summary>
-    /// Reads every touched name again and turns the results into entries. Entries are null when the drain cannot be
-    /// represented by them and the root must be re-read; the watches are placed again first when the watcher's own map
-    /// can no longer be trusted, and left in place when only a listing's hold rules are needed.
+    /// Reads the touched names again and turns the results into entries, or returns null when the watcher's own map can no
+    /// longer be trusted and the watches must be placed again. A name no entry can carry needs a listing's hold rules, so
+    /// it asks for a re-read of the root beside the entries of the other names. Those are never given up for it: the
+    /// re-read places no watch on a directory new in the same drain, and a listing that is refused tells the engine
+    /// nothing of a file replaced beside the name that refused it.
     /// </summary>
-    private (List<EventLogEntry<long>>? Entries, bool Rebuild) Resolve(List<Touch> touched)
+    /// <param name="touched">The names to read.</param>
+    /// <param name="unread">Whether the drain already met a name it could learn no object's identity from.</param>
+    private List<EventLogEntry<long>>? Resolve(List<Touch> touched, bool unread)
     {
-        var present = new List<(int Depth, EventLogEntry<long> Entry)>();
+        var present = new List<(int Depth, EventLogEntry<long> Entry, Children? Siblings)>();
         var presentIds = new HashSet<long>();
+        var placed = new HashSet<long>();
         var vanished = new List<(Touch Touch, Child Child)>();
         var pending = touched;
 
@@ -828,7 +843,8 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                         break;
 
                     case EntryReadingKind.NeedsListing:
-                        return (null, false);
+                        unread = true;
+                        break;
 
                     case EntryReadingKind.Withheld:
                         break;
@@ -844,10 +860,6 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
 
                     case EntryReadingKind.Present:
                         var info = reading.Info!;
-                        if (holder is not null && holder.Children.CollidesByCase(touch.Name))
-                        {
-                            return (null, false);
-                        }
 
                         // A file at a name the watcher has not seen, in a directory no listing has read since the watches
                         // were placed, may have replaced an object the engine knows there, and nothing says which. Reported
@@ -872,29 +884,40 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                             vanished.Add((touch, replaced));
                         }
 
-                        if (info.Attributes.HasFlag(FileAttributes.Directory) && !TrackDirectory(info, touch.DirectoryId))
+                        if (info.Attributes.HasFlag(FileAttributes.Directory) && !TrackDirectory(info, touch.DirectoryId, placed))
                         {
-                            return (null, true);
+                            return null;
                         }
 
                         presentIds.Add(info.Id);
-                        present.Add((info.Path.Count(c => c == '/'), ChangedOrMoved(info)));
+                        present.Add((info.Path.Count(c => c == '/'), ChangedOrMoved(info), holder?.Children));
                         break;
                 }
             }
 
             if (unresolved.Count == pending.Count)
             {
-                // Names in a directory that is no longer where it was: absent if the directory itself went away in this
-                // drain, otherwise something moved that the drain does not explain.
+                // Names in a directory that is no longer where it was: something moved that the drain does not explain,
+                // unless the directory itself went away in this drain. A deleted directory took what it held with it. One
+                // still watched was only moved, and holds the name wherever it now is: reported away, a file would still
+                // read as gone once the directory was found again, so the name counts as unread.
                 foreach (var touch in unresolved)
                 {
                     if (!WithinVanished(touch.DirectoryId, vanished, presentIds))
                     {
-                        return (null, true);
+                        return null;
                     }
 
-                    if (_directories.TryGetValue(touch.DirectoryId, out var directory) && directory.Children.TryGet(touch.Name, out var child))
+                    if (!_directories.TryGetValue(touch.DirectoryId, out var directory))
+                    {
+                        continue;
+                    }
+
+                    if (_directoryByWatch.ContainsKey(directory.Watch))
+                    {
+                        unread = true;
+                    }
+                    else if (directory.Children.TryGet(touch.Name, out var child))
                     {
                         vanished.Add((touch, child));
                         directory.Children.Remove(touch.Name);
@@ -907,21 +930,17 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
             pending = unresolved;
         }
 
+        // Which names collide is known only once every name of the drain has been read, so that both of a pair are left to
+        // the listing, whichever was read first.
+        var colliding = present.RemoveAll(item => item.Siblings?.CollidesByCase(item.Entry.Name!) == true);
+        _rescan |= unread || colliding > 0;
+
         var entries = new List<EventLogEntry<long>>();
         foreach (var (touch, child) in vanished)
         {
             if (presentIds.Contains(child.Id))
             {
                 continue;
-            }
-
-            if (child.IsDirectory)
-            {
-                Unwatch(child.Id);
-            }
-            else
-            {
-                _client.Content.Store.Forget(child.Id);
             }
 
             var parentPath = PathOf(touch.DirectoryId);
@@ -936,14 +955,32 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
         }
 
         entries.AddRange(present.OrderBy(item => item.Depth).Select(item => item.Entry));
-        return (entries, false);
+
+        // Behind a name that could not be read may be the very object missing here, whose watch or baseline is then still
+        // wanted. A directory moved into one new in this drain was met by the walk that watched the new one.
+        if (!unread)
+        {
+            foreach (var child in vanished.Select(item => item.Child).Where(child => !presentIds.Contains(child.Id)))
+            {
+                if (!child.IsDirectory)
+                {
+                    _client.Content.Store.Forget(child.Id);
+                }
+                else if (!placed.Contains(child.Id))
+                {
+                    Unwatch(child.Id);
+                }
+            }
+        }
+
+        return entries;
     }
 
     /// <summary>
-    /// Keeps a present directory's place current, and watches it and everything beneath it if it is new to the watcher;
-    /// false when a watch cannot be placed.
+    /// Keeps a present directory's place current, and watches it and everything beneath it if it is new to the watcher,
+    /// adding each directory it watches to <paramref name="placed"/>; false when they cannot all be walked and watched.
     /// </summary>
-    private bool TrackDirectory(NodeInfo<long> info, long parentId)
+    private bool TrackDirectory(NodeInfo<long> info, long parentId, HashSet<long> placed)
     {
         if (_directories.TryGetValue(info.Id, out var known))
         {
@@ -956,6 +993,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
             foreach (var directory in _client.Directories(info.Path, info.Id))
             {
                 Watch(directory, parentId);
+                placed.Add(directory.Id);
             }
         }
         catch (Exception exception) when (exception is LinuxCallException or FileSystemClientException<long>)

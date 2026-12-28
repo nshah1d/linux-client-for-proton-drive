@@ -73,8 +73,8 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
     public Func<string, bool, bool> Excluded { get; set; } = static (_, _) => false;
 
     /// <summary>
-    /// Gets or sets the errno with which a listing's open of an entry is refused, by the entry's path relative to the
-    /// root, in place of opening it. Tests run as root inside a user namespace, where the kernel refuses no open of a
+    /// Gets or sets the errno with which an open of an entry is refused, a listing's or the watcher's, by the entry's path
+    /// relative to the root, in place of opening it. Tests run as root inside a user namespace, where the kernel refuses no open of a
     /// directory they made, so a refused open such as a drive's lost+found gives cannot otherwise be reached there.
     /// </summary>
     internal Func<string, int?>? RefusedOpen { get; set; }
@@ -105,12 +105,12 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
 
     /// <summary>
     /// The watcher's test of a regular file a listing finds, given the file's birth time where the file system records one,
-    /// every name the listing read in the directory and a way to read the file's identity: whether the file is one the engine
-    /// cannot know yet that the watcher holds, or that is named as a save's temporary file. Such a file is left out of the
-    /// listing. The watcher reads its events only when the engine asks for them, which a whole read can put off well past
-    /// the quiet.
+    /// a test of whether a name may be that of a file the listing read and a way to read the file's identity: whether the file
+    /// is one the engine cannot know yet that the watcher holds, or that is named as a save's temporary file. Such a file is
+    /// left out of the listing. The watcher reads its events only when the engine asks for them, which a whole read can put
+    /// off well past the quiet.
     /// </summary>
-    internal Func<long, string, DateTime?, IReadOnlySet<string>, Func<long?>, bool>? MayBeForming { get; set; }
+    internal Func<long, string, DateTime?, Func<string, bool>, Func<long?>, bool>? MayBeForming { get; set; }
 
     /// <summary>Gets or sets the store of content baselines behind each file's revision identifier.</summary>
     public IContentBaselines ContentBaselines
@@ -555,7 +555,9 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
 
             try
             {
-                using var located = Root.OpenChild(root, parent, parentPath, name, expectedId: default, expectDirectory: null, ownsParent: false);
+                using var located = RefusedOpen?.Invoke(relativePath) is { } refused
+                    ? throw new LinuxCallException("openat2", refused)
+                    : Root.OpenChild(root, parent, parentPath, name, expectedId: default, expectDirectory: null, ownsParent: false);
                 if (located.Stat.IsRegularFile && located.Stat.LinkCount > 1)
                 {
                     return EntryReading.NeedsListing;
@@ -588,12 +590,18 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
             {
                 return EntryReading.NeedsListing;
             }
+            catch (LinuxCallException exception) when (exception.Errno is Linux.EACCES or Linux.EPERM)
+            {
+                return EntryReading.NeedsListing;
+            }
         }
     }
 
     /// <summary>
     /// Opens a directory and every directory beneath it that a listing would descend into, for watching, each before the
-    /// directories inside it. Each handle is valid only until the enumeration moves on.
+    /// directories inside it. Each handle is valid only until the enumeration moves on. A directory's names are read only
+    /// then, so where the caller has placed its watch by that moment, a directory created inside it is met by the walk or
+    /// raises an event.
     /// </summary>
     /// <remarks>
     /// A directory stays open only while the directories inside it are walked, so the walk holds one handle for each level
@@ -608,7 +616,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
     internal IEnumerable<WatchedDirectory> Directories(string startPath, long startId)
     {
         var root = Root.OpenRoot();
-        var open = new Stack<(Located Directory, List<byte[]> Names)>();
+        var open = new Stack<(Located Directory, List<byte[]>? Names)>();
         var next = new Stack<int>();
         try
         {
@@ -627,25 +635,32 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
                 }
             }
 
-            open.Push((start, Linux.ReadDirectory(start.Handle)));
+            open.Push((start, null));
             next.Push(0);
             yield return new WatchedDirectory(start.RelativePath, start.Id, start.ParentId, start.Name, start.Handle);
             while (open.TryPeek(out var current))
             {
+                if (current.Names is not { } names)
+                {
+                    names = Linux.ReadDirectory(current.Directory.Handle);
+                    open.Pop();
+                    open.Push((current.Directory, names));
+                }
+
                 var index = next.Pop();
-                if (index == current.Names.Count)
+                if (index == names.Count)
                 {
                     open.Pop().Directory.Dispose();
                     continue;
                 }
 
                 next.Push(index + 1);
-                if (OpenChildDirectory(root, current.Directory, current.Names[index]) is not { } child)
+                if (OpenChildDirectory(root, current.Directory, names[index]) is not { } child)
                 {
                     continue;
                 }
 
-                open.Push((child, Linux.ReadDirectory(child.Handle)));
+                open.Push((child, null));
                 next.Push(0);
                 yield return new WatchedDirectory(child.RelativePath, child.Id, child.ParentId, child.Name, child.Handle);
             }
@@ -967,7 +982,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
             }
 
             if (entry.IsRegularFile && (MayBeForming is { } mayBeForming
-                ? mayBeForming(directory.Id, name, entry.HasBirthTime ? entry.CreatedUtc : null, listedNames, () => ReadIdentity(directory.Handle, name, entry))
+                ? mayBeForming(directory.Id, name, entry.HasBirthTime ? entry.CreatedUtc : null, sibling => listedNames.Contains(sibling) && MayBeFile(directory.Handle, sibling), () => ReadIdentity(directory.Handle, name, entry))
                 : Forming.IsHeld(directory.Id, name)))
             {
                 continue;
@@ -1032,6 +1047,22 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
         static string Combine(string parent, string name) => parent.Length == 0 ? name : $"{parent}/{name}";
     }
 
+    /// <summary>
+    /// Whether a name a listing read may be a file's, which it may unless its status shows a directory. One gone since then,
+    /// or whose status cannot be read, may have been: a file left out for it is read again at the watcher's next drain.
+    /// </summary>
+    private static bool MayBeFile(SafeFileHandle directory, string name)
+    {
+        try
+        {
+            return !Linux.StatEntry(directory, Encoding.UTF8.GetBytes(name)).IsDirectory;
+        }
+        catch (LinuxCallException)
+        {
+            return true;
+        }
+    }
+
     /// <summary>The identity of the file a listing found at a name, or null when it is gone, replaced or refused since it was stated.</summary>
     private long? ReadIdentity(SafeFileHandle directory, string name, StatxBuffer entry)
     {
@@ -1070,7 +1101,7 @@ internal enum EntryReadingKind
     /// <summary>The directory is no longer at the path the watcher holds for it.</summary>
     ParentMoved,
 
-    /// <summary>The entry needs the hold rules of a full listing: a hard link, a mount point or a race while opening.</summary>
+    /// <summary>The entry needs the hold rules of a full listing: a hard link, a mount point, an open refused for want of permission or a race while opening.</summary>
     NeedsListing,
 
     /// <summary>The entry is held back from the engine while a new root's first synchronisation runs.</summary>

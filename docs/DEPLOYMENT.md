@@ -11,13 +11,16 @@ APT supplies the declared system dependencies, including systemd 250 or later, P
 From the directory containing the downloaded package, verify its provenance with GitHub CLI before installation:
 
 ```sh
-gh attestation verify proton-drive-linux_1.5.1_amd64.deb --repo nshah1d/linux-client-for-proton-drive
+gh attestation verify proton-drive-linux_1.5.2_amd64.deb \
+  --repo nshah1d/linux-client-for-proton-drive \
+  --signer-workflow nshah1d/linux-client-for-proton-drive/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.5.2
 ```
 
 The release's downloaded `attestation.sigstore.json` can be supplied with `--bundle attestation.sigstore.json`. After successful verification:
 
 ```sh
-sudo apt install ./proton-drive-linux_1.5.1_amd64.deb
+sudo apt install ./proton-drive-linux_1.5.2_amd64.deb
 ```
 
 The package installs root-owned application files and these entry points:
@@ -70,7 +73,7 @@ After Proton refuses a refresh, folders stay signed out while the service checks
 
 Install the newer `.deb` with the same `sudo apt install` command, using its actual filename. A running service restarts onto the new files; a stopped service stays stopped. The desktop app loads the new version when reopened. Updates replace the installation at `/opt/drive-linux`. See [postinst](../build/debian/postinst).
 
-Upgrading from 1.5.0 to 1.5.1 keeps the saved session, folder mappings, pauses, exclusions and transfer limits. Existing engine stores remain compatible; no folder registration or fresh sign-in is required solely for the upgrade, including an upgrade from 1.0.0. Small-file uploads and stored-session recovery need no configuration change. See [RootRegistry.cs](../src/DriveLinux.Sync/RootRegistry.cs), [EngineSchema.cs](../src/DriveLinux.Sync/EngineSchema.cs), [SessionStore.cs](../src/DriveLinux.Service/Sessions/SessionStore.cs) and [build/pins.json](../build/pins.json).
+Upgrading from 1.5.1, 1.5.0 or 1.0.0 to 1.5.2 keeps the saved session, folder mappings, pauses, exclusions and transfer limits. Existing engine stores remain compatible; no folder registration or fresh sign-in is required solely for the upgrade. Small-file uploads and stored-session recovery need no configuration change. See [RootRegistry.cs](../src/DriveLinux.Sync/RootRegistry.cs), [EngineSchema.cs](../src/DriveLinux.Sync/EngineSchema.cs), [SessionStore.cs](../src/DriveLinux.Service/Sessions/SessionStore.cs) and [build/pins.json](../build/pins.json).
 
 ## Remove or purge
 
@@ -80,7 +83,7 @@ Remove the application with:
 sudo apt remove proton-drive-linux
 ```
 
-Removal asks a running service to end its session at Proton, then stops the service and removes the app. If Proton sign-out fails, the script reports that the session needs revoking in Proton's account settings. Saved local service data remains after ordinary removal. See [prerm](../build/debian/prerm).
+Removal asks a running service to end its session at Proton, then stops the service and removes the app. If Proton sign-out fails, the script reports that the session needs revoking in Proton's account settings. If the service is stopped at removal and a saved session exists, revoke that session in Proton's account settings. Saved local service data remains after ordinary removal. See [prerm](../build/debian/prerm).
 
 Purge also deletes the saved service data, sealed key and account drop-in:
 

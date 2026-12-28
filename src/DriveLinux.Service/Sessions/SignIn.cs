@@ -14,7 +14,7 @@ public static class ClientIdentity
     /// The <c>x-pm-appversion</c> value, in the guidelines' pattern for third-party clients,
     /// <c>external-drive-{name}@{semver}-{channel}</c>, so it never passes for a first-party client.
     /// </summary>
-    public const string AppVersion = "external-drive-drive_linux@1.5.1";
+    public const string AppVersion = "external-drive-drive_linux@1.5.2";
 
     /// <summary>
     /// The client identifier a browser sign-in names to Proton's account page: the one Proton's own command line gives

@@ -1,3 +1,4 @@
+using DriveLinux.Testing;
 using Xunit;
 using static DriveLinux.Sync.Tests.World;
 
@@ -84,6 +85,117 @@ public sealed class WatcherTests
         Assert.Equal(("move", "g.bin"), Assert.Single(world.RemoteEffects()));
         Assert.Equal(identity, world.RemoteNode("g.bin")!.Id);
         world.AssertConverged();
+    }
+
+    /// <summary>
+    /// A folder created in the same moment as a hard link elsewhere, which only a listing can represent, reaches the remote
+    /// whole, a file named after a folder beside it included, and so does a file written in it later.
+    /// </summary>
+    [Fact]
+    public async Task AFolderCreatedBesideAHardLinkReachesTheRemoteWhole()
+    {
+        await using var world = await StartedAsync();
+        world.WriteLocal("h/f.txt", Content("f", 1));
+        await world.SyncAsync();
+
+        Os.HardLink(world.Full("h/f.txt"), world.Full("h/link.txt"));
+        world.WriteLocal("new/slice/part.mjs", Content("part", 1));
+        world.WriteLocal("new/slice.mjs", Content("slice", 1));
+        await world.SyncAsync();
+
+        Assert.Equal(Content("part", 1), world.RemoteNode("new/slice/part.mjs")?.Content);
+        Assert.Equal(Content("slice", 1), world.RemoteNode("new/slice.mjs")?.Content);
+
+        world.WriteLocal("new/slice/later.mjs", Content("later", 1));
+        await world.SyncAsync();
+
+        Assert.Equal(Content("later", 1), world.RemoteNode("new/slice/later.mjs")?.Content);
+    }
+
+    /// <summary>
+    /// A folder moved into one created in the same moment is moved on the remote, its files keeping their nodes, and a file
+    /// written in it later follows.
+    /// </summary>
+    [Fact]
+    public async Task AFolderMovedIntoANewOneKeepsItsNodesAndGoesOnSynchronising()
+    {
+        await using var world = await StartedAsync();
+        world.WriteLocal("d/sub/f.txt", Content("f", 1));
+        await world.SyncAsync();
+        var node = world.RemoteNode("d/sub/f.txt")!.Id;
+
+        Directory.CreateDirectory(world.Full("new"));
+        Directory.Move(world.Full("d/sub"), world.Full("new/sub"));
+        await world.SyncAsync();
+        Assert.Equal(node, world.RemoteNode("new/sub/f.txt")?.Id);
+
+        world.WriteLocal("new/sub/later.txt", Content("later", 1));
+        await world.SyncAsync();
+
+        world.AssertConverged();
+    }
+
+    /// <summary>
+    /// A file deleted in the same moment as a hard link is made in the folder above its own, and written again while the
+    /// link still refuses that folder's listing, is one edited file to the remote once the link is gone: its node stays and
+    /// nothing is trashed.
+    /// </summary>
+    [Fact]
+    public async Task AFileWrittenAgainBeneathAFolderWithAHardLinkKeepsItsNode()
+    {
+        await using var world = await StartedAsync();
+        world.WriteLocal("h/f.txt", Content("f", 1));
+        world.WriteLocal("h/d/x.txt", Content("x", 1));
+        await world.SyncAsync();
+        var node = world.RemoteNode("h/d/x.txt")!.Id;
+        world.RemoteEffects();
+
+        File.Delete(world.Full("h/d/x.txt"));
+        Os.HardLink(world.Full("h/f.txt"), world.Full("h/link.txt"));
+        await world.SyncAsync();
+        world.WriteLocal("h/d/x.txt", Content("x", 2));
+        await world.SyncAsync();
+        File.Delete(world.Full("h/link.txt"));
+        await world.SyncAsync();
+
+        world.AssertConverged();
+        Assert.Equal(node, world.RemoteNode("h/d/x.txt")?.Id);
+        Assert.DoesNotContain(world.RemoteEffects(), effect => effect.Operation is "trash" or "delete");
+    }
+
+    /// <summary>
+    /// A folder whose file was just written leaves its place, and reaches its new one only once the watcher is reading the
+    /// events of its leaving. It is moved on the remote with the file it holds, whose new content follows it, and nothing
+    /// is trashed while it lies on the disk.
+    /// </summary>
+    [Fact]
+    public async Task AFolderFoundAgainAfterItsDepartureWasReadKeepsItsFiles()
+    {
+        await using var world = await StartedAsync();
+        world.WriteLocal("a/sub/f.txt", Content("f", 1));
+        world.WriteLocal("b/other.txt", Content("other", 1));
+        await world.SyncAsync();
+        var node = world.RemoteNode("a/sub/f.txt")!.Id;
+        world.RemoteEffects();
+
+        var between = Path.Combine(world.Container, "between");
+        world.WriteLocal("a/sub/f.txt", Content("f", 2));
+        Directory.Move(world.Full("a/sub"), between);
+        world.Local.RefusedOpen = path =>
+        {
+            if (path == "a/sub" && Directory.Exists(between))
+            {
+                Directory.Move(between, world.Full("b/sub"));
+            }
+
+            return null;
+        };
+        await world.SyncAsync();
+
+        Assert.False(Directory.Exists(between));
+        world.AssertConverged();
+        Assert.Equal(node, world.RemoteNode("b/sub/f.txt")?.Id);
+        Assert.DoesNotContain(world.RemoteEffects(), effect => effect.Operation is "trash" or "delete");
     }
 
     /// <summary>
