@@ -580,12 +580,11 @@ public sealed record CoverageRow(string Folder, string Path, string Text)
     public static string Why(string? kind) => kind switch
     {
         "excluded" => "Excluded by this folder's rules",
-        "unsupported_object" => "Links, devices, sockets and pipes can't sync",
+        "unsupported_object" => "Symbolic links, devices, sockets and pipes can't sync",
         "temporary_name" => "Temporary files from other apps",
         "reserved_name" => "Names reserved by Proton Drive",
         "case_collision" => "Names that differ only in capital letters",
         "invalid_name" => "Names with unsupported characters (invalid UTF-8)",
-        "hard_link" => "Hard links (one file with several names)",
         "mount_boundary" => "Another drive is mounted here",
         "unreadable" => "Couldn't read this item",
         null => "Not synced",

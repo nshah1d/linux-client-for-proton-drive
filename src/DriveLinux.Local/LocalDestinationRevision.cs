@@ -208,7 +208,7 @@ internal sealed class LocalDestinationRevision : IDestinationRevision<long>
                 // long as nothing wrote to it since; the rename moved only its status change time.
                 if (written.ContentVersion == created.Stat.ContentVersion && Linux.Stat(created.Handle).Inode == written.Inode)
                 {
-                    _client.Content.Record(created.Id, created.Stat, Linux.Stat(created.Handle), digest);
+                    _client.Content.Record(created.ObjectId, created.Stat, Linux.Stat(created.Handle), digest);
                 }
             }
 
@@ -283,7 +283,7 @@ internal sealed class LocalDestinationRevision : IDestinationRevision<long>
             identical = SameContent(existing.Handle, _publication.File);
             if (identical)
             {
-                _client.Content.Record(existing.Id, before, Linux.Stat(existing.Handle), digest);
+                _client.Content.Record(existing.ObjectId, before, Linux.Stat(existing.Handle), digest);
             }
         }
 
@@ -334,11 +334,13 @@ internal sealed class LocalDestinationRevision : IDestinationRevision<long>
             _parent.RelativePath,
             _name,
             _writtenIdentity,
-            previous?.Id,
+            previous?.ObjectId,
             previous is null ? null : _publication.TemporaryName,
             digest.ToArray(),
             replaced is { } size ? (long)size.Size : null,
-            replaced is { } time ? (time.ModifiedSeconds * 1_000_000_000) + time.ModifiedNanoseconds : null));
+            replaced is { } time ? (time.ModifiedSeconds * 1_000_000_000) + time.ModifiedNanoseconds : null,
+            PreviousSha1: previous is null ? null : _client.Content.Store.Find(previous.ObjectId)?.Sha1,
+            ParentIdentity: _parent.Id));
     }
 
     private void CommitRevision(VerifiedRoot root, OriginalFile original, ReadOnlyMemory<byte> digest)
@@ -374,8 +376,8 @@ internal sealed class LocalDestinationRevision : IDestinationRevision<long>
         }
         else if (receipt is { } kept)
         {
-            // No system call sets the status change time, so from here on a write shows in it even when its writer puts the
-            // modification time back.
+            // No system call sets the status change time, so from the clock's next tick on a write shows in it even when its
+            // writer puts the modification time back.
             _client.CommitLog!.RecordPreviousChanged(kept, (previous.ChangedSeconds * 1_000_000_000) + previous.ChangedNanoseconds);
         }
         else

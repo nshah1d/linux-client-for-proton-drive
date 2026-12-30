@@ -88,7 +88,7 @@ public sealed class TrashRecoveryTests
         await world.PassAsync();
         var entries = world.Driver!.LocalClient(root.Id).Recoveries.Entries();
         RecoveryEntry Entry(string name) => entries.Single(entry => entry.Manifest.OriginalPath == name);
-        long Identity(string name) => Assert.Single(world.Driver.LocalClient(root.Id).Recoveries.Files(Entry(name).Id)).Id;
+        long Identity(string name) => Assert.Single(world.Driver.LocalClient(root.Id).Recoveries.Files(Entry(name).Id)).ObjectId;
         var (plain, purged) = (Identity("plain.txt"), Identity("purged.txt"));
         Assert.NotNull(world.Driver.Journal.Retirements.Find(root.Id, plain));
         Assert.NotNull(world.Driver.Journal.Retirements.Find(root.Id, purged));

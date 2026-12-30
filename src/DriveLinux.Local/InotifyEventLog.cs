@@ -121,6 +121,9 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
     /// its creation event here, so unless the watcher has reported it, the engine cannot know it.
     /// </summary>
     private DateTime? _watchedSince;
+
+    /// <summary>Whether the last drain placed a watch on a directory new to the watcher.</summary>
+    private bool _placedLast;
     private SafeFileHandle? _inotify;
     private bool _enabled;
     private bool _rebuild = true;
@@ -144,6 +147,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
         _client.Listed += OnListed;
         _client.ReadThrough += OnReadThrough;
         _client.MayBeForming = MayBeForming;
+        _client.PathOfDirectory = PathOfDirectory;
     }
 
     /// <summary>
@@ -360,6 +364,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
         _client.Listed -= OnListed;
         _client.ReadThrough -= OnReadThrough;
         _client.MayBeForming = null;
+        _client.PathOfDirectory = null;
         lock (_gate)
         {
             _enabled = false;
@@ -592,6 +597,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                 var file = (mask & IsDirectory) == 0;
                 var forming = file && (mask & Forming) != 0;
                 var leaving = (mask & Leaving) != 0;
+                var movedAway = (mask & MovedFrom) != 0;
                 var created = file && (mask & Create) != 0;
 
                 // Events reach the queue in order, so a file is open for writing after its last write until a close
@@ -607,12 +613,13 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                         Leaving = earlier.Leaving || leaving,
                         Open = open ?? earlier.Open,
                         Created = earlier.Created || created,
+                        MovedAway = earlier.MovedAway || movedAway,
                     };
                 }
                 else
                 {
                     index[(directoryId, name)] = touched.Count;
-                    touched.Add(new Touch(directoryId, name, written, forming, leaving, open ?? false, created));
+                    touched.Add(new Touch(directoryId, name, written, forming, leaving, open ?? false, created, movedAway));
                 }
             }
         }
@@ -815,6 +822,9 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
     {
         var present = new List<(int Depth, EventLogEntry<long> Entry, Children? Siblings)>();
         var presentIds = new HashSet<long>();
+
+        // Files met whose own identity is in no entry of this drain, so a tree without links adds next to nothing.
+        var presentObjects = new HashSet<long>();
         var placed = new HashSet<long>();
         var vanished = new List<(Touch Touch, Child Child)>();
         var pending = touched;
@@ -860,6 +870,10 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
 
                     case EntryReadingKind.Present:
                         var info = reading.Info!;
+                        if (info.Id != reading.ObjectId)
+                        {
+                            presentObjects.Add(reading.ObjectId);
+                        }
 
                         // A file at a name the watcher has not seen, in a directory no listing has read since the watches
                         // were placed, may have replaced an object the engine knows there, and nothing says which. Reported
@@ -874,11 +888,13 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
                                 described.Children.Remove(touch.Name);
                             }
 
+                            presentObjects.Add(reading.ObjectId);
                             break;
                         }
 
-                        // A different object now holds the name, as after a save that renames a new file over the old
-                        // one: the old object is reported away first, which the engine reads as an edit of it.
+                        // A different identity now holds the name, as after a save that renames a new file over the old
+                        // one, or a link that gives the same file a second name: the old identity is reported away
+                        // first, which the engine reads as an edit of the file it holds there.
                         if (prior is { } replaced && replaced.Id != info.Id)
                         {
                             vanished.Add((touch, replaced));
@@ -957,14 +973,23 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
         entries.AddRange(present.OrderBy(item => item.Depth).Select(item => item.Entry));
 
         // Behind a name that could not be read may be the very object missing here, whose watch or baseline is then still
-        // wanted. A directory moved into one new in this drain was met by the walk that watched the new one.
+        // wanted. A directory moved into one new in this drain was met by the walk that watched the new one. A file moved
+        // into a directory before its watch was in place raised no event there, and its departure was queued before that
+        // watch, so it is read in the drain that places the watch or in the next: a file moved away in either may be in the
+        // new directory. One met at another name in this drain, at a name left to its directory's listing as well, is not
+        // gone either. Without its baseline a file's content would be sent again.
+        var mayHaveMovedUnseen = placed.Count > 0 || _placedLast;
+        _placedLast = placed.Count > 0;
         if (!unread)
         {
-            foreach (var child in vanished.Select(item => item.Child).Where(child => !presentIds.Contains(child.Id)))
+            foreach (var (touch, child) in vanished.Where(item => !presentIds.Contains(item.Child.Id)))
             {
                 if (!child.IsDirectory)
                 {
-                    _client.Content.Store.Forget(child.Id);
+                    if (!(mayHaveMovedUnseen && touch.MovedAway) && !presentObjects.Contains(child.Id))
+                    {
+                        _client.Content.Store.Forget(child.Id);
+                    }
                 }
                 else if (!placed.Contains(child.Id))
                 {
@@ -1074,8 +1099,24 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
         return string.Join('/', names);
     }
 
+    /// <summary>The path of a directory as the last events read tell it, or null where its place is not known.</summary>
+    private string? PathOfDirectory(long directoryId)
+    {
+        lock (_gate)
+        {
+            return PathOf(directoryId);
+        }
+    }
+
     private static string Join(string parentPath, string name) => parentPath.Length == 0 ? name : $"{parentPath}/{name}";
 
+    /// <summary>The entry for a name that holds an object, which is a move or a change to the engine, or a file it does not know.</summary>
+    /// <remarks>
+    /// The engine remembers the size and modification time of each file it wrote, and takes the first entry that gives both
+    /// as the report of its own writing, whatever the revision identifier says. A download into a directory not watched yet
+    /// raises no event, so that entry may be a later edit that kept both, and the edit would never be sent. The size is given
+    /// where the engine reads it without that comparison, and the identifier alone then says whether the content changed.
+    /// </remarks>
     private static EventLogEntry<long> ChangedOrMoved(NodeInfo<long> info) =>
         new(EventLogChangeType.ChangedOrMoved)
         {
@@ -1085,7 +1126,7 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
             Path = info.Path,
             Attributes = info.Attributes,
             LastWriteTimeUtc = info.LastWriteTimeUtc,
-            Size = info.Attributes.HasFlag(FileAttributes.Directory) ? null : info.Size,
+            SizeOnStorage = info.Attributes.HasFlag(FileAttributes.Directory) ? null : info.Size,
             RevisionId = info.RevisionId,
         };
 
@@ -1139,10 +1180,11 @@ public sealed class InotifyEventLog : IEventLogClient<long>, IDisposable
 
     /// <summary>
     /// A name in a watched directory that one or more events touched: whether any of them wrote to it, whether any formed a
-    /// file there, whether any moved or removed the name, whether the file was still open for writing after them, and
-    /// whether one of them created a file there.
+    /// file there, whether any moved or removed the name, whether the file was still open for writing after them, whether
+    /// one of them created a file there, and whether one moved what the name held to another.
     /// </summary>
-    private readonly record struct Touch(long DirectoryId, string Name, bool Written, bool Forming = false, bool Leaving = false, bool Open = false, bool Created = false);
+    private readonly record struct Touch(
+        long DirectoryId, string Name, bool Written, bool Forming = false, bool Leaving = false, bool Open = false, bool Created = false, bool MovedAway = false);
 
     /// <summary>
     /// A new file held back while it is formed: when a drain first and last saw an event for it, whether its writer still

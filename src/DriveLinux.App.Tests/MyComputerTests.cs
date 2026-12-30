@@ -163,7 +163,7 @@ public sealed class MyComputerTests
         await page.Adding!.ContinueCommand.ExecuteAsync(null);
 
         var lines = Assert.Single(dialogs.Shown).Lines;
-        Assert.Contains(lines, line => line.Contains("are left out. See Activity for the list", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("Symbolic links, devices, temporary files from other apps and excluded items are left out. See Activity for the list", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, line => line.Contains("all of its data", StringComparison.Ordinal));
     }
 

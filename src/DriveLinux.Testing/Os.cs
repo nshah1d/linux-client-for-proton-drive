@@ -68,6 +68,17 @@ public static partial class Os
         }
     }
 
+    /// <summary>Sets a file's modification time to the nanosecond, which the runtime's own call rounds to a hundred, and leaves its access time.</summary>
+    public static void SetModificationTime(string path, long seconds, long nanoseconds)
+    {
+        const int CurrentDirectory = -100;
+        const long Omit = (1L << 30) - 2;
+        if (Utimensat(CurrentDirectory, path, [0, Omit, seconds, nanoseconds], 0) != 0)
+        {
+            throw new InvalidOperationException($"utimensat failed with errno {Marshal.GetLastPInvokeError()}");
+        }
+    }
+
     public static void Fifo(string path)
     {
         if (Mkfifo(path, 0x1A4) != 0)
@@ -152,6 +163,9 @@ public static partial class Os
 
     [LibraryImport("libc", EntryPoint = "link", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int Link(string existing, string newPath);
+
+    [LibraryImport("libc", EntryPoint = "utimensat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int Utimensat(int directory, string path, long[] times, int flags);
 
     [LibraryImport("libc", EntryPoint = "mkfifo", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int Mkfifo(string path, uint mode);

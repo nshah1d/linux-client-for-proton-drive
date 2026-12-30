@@ -18,8 +18,10 @@ namespace DriveLinux.Sync;
 /// previous file so the engine downloads the revision again.
 /// </para>
 /// <para>
-/// Both resolutions act only while the path still holds exactly the committed identity and digest. Anything else means
-/// the file changed after the commit, and the engine's own handling of a local change keeps every version.
+/// Both resolutions act only while the path still holds exactly the committed identity and digest, and a rollback only
+/// while the engine still holds the file it puts back. Otherwise the file changed after the commit, or the engine's state
+/// was rebuilt since, and the engine's own handling of a local change, or its adoption, keeps every version. The receipt
+/// of such a revision stays open, so the file it replaced is settled after a pass.
 /// </para>
 /// <para>
 /// A revision whose replaced file was kept as an edit-conflict sibling records that conflict when its receipt settles,
@@ -59,43 +61,71 @@ internal sealed class LocalCommitReceipts(OperationJournal journal, int rootId, 
 
     /// <summary>
     /// Removes every temporary file a download began and a crash left behind, when the name still holds the very file it
-    /// began, and forgets each. Asked at start, after receipts are resolved and before the engine runs.
+    /// began, and forgets each. Asked at start, after receipts are resolved and before the engine runs. A file that an open
+    /// receipt of a revision names is left to that receipt: a rollback may have put it back at its hidden name under a
+    /// program that holds it, and only the receipt decides it under a lease.
     /// </summary>
     public void RemoveAbandonedTemporaries(DownloadReceipts local)
     {
+        var undecided = journal.LocalCommits.Unsettled(rootId)
+            .Where(open => open.Commit.Kind == LocalCommitKind.Revision)
+            .Select(open => open.Commit.NewIdentity)
+            .ToHashSet();
         foreach (var (record, parentPath, name, identity) in journal.LocalCommits.OpenTemporaries(rootId))
         {
-            local.RemoveAbandonedTemporary(parentPath, name, identity);
+            if (!undecided.Contains(identity))
+            {
+                local.RemoveAbandonedTemporary(parentPath, name, identity);
+            }
+
             journal.LocalCommits.EndTemporary(record);
         }
     }
 
     /// <summary>
-    /// After a pass that settled, settles every receipt whose file the engine holds, or whose path no longer holds the
-    /// committed file, and removes the kept previous files they leave.
+    /// After a pass that settled, settles every receipt whose file the engine holds, whose path the root's rules exclude, or
+    /// whose path no longer holds the committed file, and removes the kept previous files they leave. The engine forgets
+    /// what a rule excludes, so a receipt that waited for it to hold such a file would wait for as long as the rule stands.
     /// </summary>
-    public void SettleHeld(DownloadReceipts local, Func<long, bool> engineKnows, Func<long, string?> remoteIdentityOf)
+    public void SettleHeld(DownloadReceipts local, Func<string, bool> excludes, Func<long, string?, bool> engineKnows, Func<long, string?> remoteIdentityOf)
     {
-        foreach (var (receipt, commit) in journal.LocalCommits.Unsettled(rootId))
+        foreach (var (receipt, recorded) in journal.LocalCommits.Unsettled(rootId))
         {
-            if ((engineKnows(commit.NewIdentity) || !local.HoldsCommitted(commit)) && SettleKeptPrevious(local, receipt, commit) is { } settled)
+            if (local.FollowDirectory(recorded) is not { } commit)
             {
-                Settle(local, receipt, settled, siblingStands: true, remoteIdentityOf);
+                continue;
+            }
+
+            // The last question reads the whole file, so it is asked only where neither of the others answers.
+            var held = local.HeldIdentity(commit, engineKnows);
+            if ((held is not null || excludes(PathOf(commit.ParentPath, commit.Name)) || !local.HoldsCommitted(commit))
+                && SettleKeptPrevious(local, receipt, commit) is { } settled)
+            {
+                Settle(local, receipt, settled, siblingStands: true, held, remoteIdentityOf);
             }
         }
     }
 
     /// <summary>
-    /// Resolves every unsettled receipt before the engine runs, returning the paths to hold back for adoption.
+    /// Resolves, before the engine runs, every unsettled receipt that need not wait for a pass, returning the paths to hold
+    /// back for adoption.
     /// </summary>
-    public IReadOnlyList<string> RecoverAtStart(DownloadReceipts local, Func<long, bool> engineKnows, Func<long, string?> remoteIdentityOf)
+    public IReadOnlyList<string> RecoverAtStart(DownloadReceipts local, Func<long, string?, bool> engineKnows, Func<long, string?> remoteIdentityOf)
     {
         var holds = new List<string>();
-        foreach (var (receipt, commit) in journal.LocalCommits.Unsettled(rootId))
+        foreach (var (receipt, recorded) in journal.LocalCommits.Unsettled(rootId))
         {
+            // No watch is placed yet, so a directory moved while the service was stopped is found by the pass, which then
+            // records a conflict where its copy is.
+            if (local.FollowDirectory(recorded) is not { } commit)
+            {
+                continue;
+            }
+
             var siblingStands = true;
             var settled = commit;
-            if (engineKnows(commit.NewIdentity))
+            var held = local.HeldIdentity(commit, engineKnows);
+            if (held is not null)
             {
                 if (SettleKeptPrevious(local, receipt, commit) is not { } kept)
                 {
@@ -110,16 +140,19 @@ internal sealed class LocalCommitReceipts(OperationJournal journal, int rootId, 
             }
             else if (commit.Kind == LocalCommitKind.Revision)
             {
-                var rollBack = local.RollBackRevision(commit);
-                if (rollBack == RollBackOutcome.TryAgain)
+                // Only a rollback has to come before the engine runs, and it puts back the file the engine still expects. An
+                // engine whose state was rebuilt expects neither file until it has adopted the path, and a path changed
+                // since holds nothing to undo. Those receipts, and one whose rollback has to be tried again, stay open for
+                // the pass that settles, because closed here they would leave the kept file under its hidden name unread.
+                if (!local.ExpectsPrevious(commit, engineKnows) || local.RollBackRevision(commit) != RollBackOutcome.RolledBack)
                 {
                     continue;
                 }
 
-                siblingStands = rollBack == RollBackOutcome.LeftStanding;
+                siblingStands = false;
             }
 
-            Settle(local, receipt, settled, siblingStands, remoteIdentityOf);
+            Settle(local, receipt, settled, siblingStands, held, remoteIdentityOf);
         }
 
         return holds;
@@ -150,7 +183,13 @@ internal sealed class LocalCommitReceipts(OperationJournal journal, int rootId, 
     private static string PathOf(string parentPath, string name) => parentPath.Length == 0 ? name : $"{parentPath}/{name}";
 
     /// <summary>Settles a receipt, recording its edit conflict with it when the commit left a sibling that still stands.</summary>
-    private void Settle(DownloadReceipts local, long receipt, LocalCommit commit, bool siblingStands, Func<long, string?> remoteIdentityOf)
+    /// <param name="local">The root's receipts, through which the sibling's digest is read.</param>
+    /// <param name="receipt">The receipt's number.</param>
+    /// <param name="commit">The commit as it now stands.</param>
+    /// <param name="siblingStands">Whether the file it replaced still stands under its own name.</param>
+    /// <param name="held">The identity the engine holds the committed file under, or null when it holds none.</param>
+    /// <param name="remoteIdentityOf">The remote identity the engine pairs a local one with, or null.</param>
+    private void Settle(DownloadReceipts local, long receipt, LocalCommit commit, bool siblingStands, long? held, Func<long, string?> remoteIdentityOf)
     {
         if (siblingStands && commit.KeptAsSibling)
         {
@@ -159,7 +198,7 @@ internal sealed class LocalCommitReceipts(OperationJournal journal, int rootId, 
                 EditConflictKind,
                 PathOf(commit.ParentPath, commit.Name),
                 PathOf(commit.ParentPath, commit.PreviousName!),
-                remoteIdentityOf(commit.NewIdentity) ?? string.Empty,
+                (held is { } identity ? remoteIdentityOf(identity) : null) ?? string.Empty,
                 commit.PreviousIdentity,
                 siblingSha1 is { } sha1 ? Convert.ToHexStringLower(sha1.Span) : null,
                 Convert.ToHexStringLower(commit.Sha1),

@@ -59,7 +59,10 @@ public sealed class MappedWriteTests
         Assert.NotEqual(read.RevisionId, (await tree.FileInfoAsync("db.bin")).RevisionId);
     }
 
-    /// <summary>The file's modification time is put back, so its status change time alone sends it to be read and compared.</summary>
+    /// <summary>
+    /// The file was read for its upload, so its digest is known, and its modification time is put back, so its status change
+    /// time alone sends it to be read again and compared.
+    /// </summary>
     [Fact]
     public async Task AWriteAfterAFileIsReadToCompareItsContentMovesItsRevision()
     {
@@ -67,7 +70,11 @@ public sealed class MappedWriteTests
         var pinned = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         tree.Write("db.bin", "AAAA");
         File.SetLastWriteTimeUtc(tree.Full("db.bin"), pinned);
-        await tree.FileInfoAsync("db.bin");
+        await using (var source = await tree.Client.OpenFileForReadingAsync(await tree.FileInfoAsync("db.bin"), Cancel))
+        {
+            await source.GetContentChecksumAsync(Cancel);
+        }
+
         using var mapped = Mapped.Of(tree.Full("db.bin"));
         mapped.Write('B');
         File.SetLastWriteTimeUtc(tree.Full("db.bin"), pinned);

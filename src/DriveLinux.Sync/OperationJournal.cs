@@ -298,12 +298,13 @@ public sealed class OperationJournal : IDisposable
             """);
 
         // A journal written before receipts held the replaced file's version gains the columns empty; those receipts fall
-        // back to the write lease alone.
-        foreach (var column in new[] { "previous_size", "previous_modified", "previous_changed" })
+        // back to the write lease alone. One written before they held its digest and its directory's identity gains those
+        // empty: a replaced file whose status change time moved since is then kept, and its directory is sought by path.
+        foreach (var (column, type) in new[] { ("previous_size", "INTEGER"), ("previous_modified", "INTEGER"), ("previous_changed", "INTEGER"), ("previous_sha1", "BLOB"), ("parent_identity", "INTEGER") })
         {
             if (!HasColumn("local_commits", column))
             {
-                Execute($"ALTER TABLE local_commits ADD COLUMN {column} INTEGER");
+                Execute($"ALTER TABLE local_commits ADD COLUMN {column} {type}");
             }
         }
 

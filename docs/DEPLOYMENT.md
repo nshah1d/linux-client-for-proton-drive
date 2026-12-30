@@ -11,16 +11,16 @@ APT supplies the declared system dependencies, including systemd 250 or later, P
 From the directory containing the downloaded package, verify its provenance with GitHub CLI before installation:
 
 ```sh
-gh attestation verify proton-drive-linux_1.5.2_amd64.deb \
+gh attestation verify proton-drive-linux_1.6.0_amd64.deb \
   --repo nshah1d/linux-client-for-proton-drive \
   --signer-workflow nshah1d/linux-client-for-proton-drive/.github/workflows/release.yml \
-  --source-ref refs/tags/v1.5.2
+  --source-ref refs/tags/v1.6.0
 ```
 
 The release's downloaded `attestation.sigstore.json` can be supplied with `--bundle attestation.sigstore.json`. After successful verification:
 
 ```sh
-sudo apt install ./proton-drive-linux_1.5.2_amd64.deb
+sudo apt install ./proton-drive-linux_1.6.0_amd64.deb
 ```
 
 The package installs root-owned application files and these entry points:
@@ -73,7 +73,9 @@ After Proton refuses a refresh, folders stay signed out while the service checks
 
 Install the newer `.deb` with the same `sudo apt install` command, using its actual filename. A running service restarts onto the new files; a stopped service stays stopped. The desktop app loads the new version when reopened. Updates replace the installation at `/opt/drive-linux`. See [postinst](../build/debian/postinst).
 
-Upgrading from 1.5.1, 1.5.0 or 1.0.0 to 1.5.2 keeps the saved session, folder mappings, pauses, exclusions and transfer limits. Existing engine stores remain compatible; no folder registration or fresh sign-in is required solely for the upgrade. Small-file uploads and stored-session recovery need no configuration change. See [RootRegistry.cs](../src/DriveLinux.Sync/RootRegistry.cs), [EngineSchema.cs](../src/DriveLinux.Sync/EngineSchema.cs), [SessionStore.cs](../src/DriveLinux.Service/Sessions/SessionStore.cs) and [build/pins.json](../build/pins.json).
+Upgrading from 1.5.2, 1.5.1, 1.5.0 or 1.0.0 to 1.6.0 keeps the saved session, folder mappings, pauses, exclusions and transfer limits. Existing engine stores remain compatible; no folder registration or fresh sign-in is required solely for the upgrade. Small-file uploads and stored-session recovery need no configuration change. The stored state can still be opened by 1.5.2. If 1.5.2 is installed again, it refuses folders holding hard-linked files and holds back deletions elsewhere in that synced folder; Proton Drive keeps what was already uploaded. See [RootRegistry.cs](../src/DriveLinux.Sync/RootRegistry.cs), [EngineSchema.cs](../src/DriveLinux.Sync/EngineSchema.cs), [SessionStore.cs](../src/DriveLinux.Service/Sessions/SessionStore.cs) and [build/pins.json](../build/pins.json).
+
+At the first full scan after the upgrade, the client uploads once more files that an earlier version may have missed: those created on this disk later than their own modification date, whose content the client has no record of having read. This includes collections copied with their dates preserved, such as photographs, then sorted into new folders under an earlier version. The upload can be large, once. Other files are not uploaded again for the upgrade. An edit already missed in a downloaded file is uploaded when that file changes again. Folders refused by earlier versions because of hard links start uploading; every linked name becomes a separate file taking its own space on Proton Drive. See `Observe` in [ContentBaselines.cs](../src/DriveLinux.Local/ContentBaselines.cs), `ReadChildren` in [LinuxFileSystemClient.cs](../src/DriveLinux.Local/LinuxFileSystemClient.cs) and `ChangedOrMoved` in [InotifyEventLog.cs](../src/DriveLinux.Local/InotifyEventLog.cs).
 
 ## Remove or purge
 

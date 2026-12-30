@@ -349,12 +349,13 @@ public sealed class EngineHost : IAsyncDisposable
     };
 
     /// <summary>
-    /// Whether the engine's local tree holds an object with this local identity, read from the engine's own database
-    /// through the engine's repository. It is asked only while no run of the engine is under way, so a run cannot change
-    /// the answer.
+    /// Whether the engine's local tree holds an object with this local identity, at this name where one is given, read from
+    /// the engine's own database through the engine's repository. It is asked only while no run of the engine is under way,
+    /// so a run cannot change the answer.
     /// </summary>
-    public bool KnowsLocalObject(long identity, int volumeId) =>
-        On(_localAdapter.SyncScheduler, () => _localDatabase.AdapterTreeRepository.NodeByAltId(new LooseCompoundAltIdentity<long> { VolumeId = volumeId, ItemId = identity }) is not null);
+    public bool KnowsLocalObject(long identity, int volumeId, string? name = null) =>
+        On(_localAdapter.SyncScheduler, () => _localDatabase.AdapterTreeRepository.NodeByAltId(new LooseCompoundAltIdentity<long> { VolumeId = volumeId, ItemId = identity }) is { } node
+            && (name is null || node.Name == name));
 
     /// <summary>
     /// The remote identity the engine has synchronised a local object with: the local adapter's node for the identity,

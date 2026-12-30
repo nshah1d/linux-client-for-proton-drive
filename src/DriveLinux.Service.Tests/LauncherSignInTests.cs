@@ -12,6 +12,7 @@ namespace DriveLinux.Service.Tests;
 /// pressed. The launcher runs here as a copy pointed at a temporary installation and drop-in, with stand-ins for sudo,
 /// systemctl, systemd-run and the setup recording their arguments, so no root is needed and no real unit is touched.
 /// </summary>
+[Collection(nameof(ProcessWideCollections))]
 public sealed class LauncherSignInTests : IDisposable
 {
     private readonly string directory = Directory.CreateTempSubdirectory("pdl-launcher-").FullName;

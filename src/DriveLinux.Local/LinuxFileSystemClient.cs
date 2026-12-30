@@ -51,7 +51,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
         _rootInfo = rootInfo;
         Root = new ConfinedRoot(binding, coverage);
         Recovery = recovery;
-        Receipts = new DownloadReceipts(Root);
+        Receipts = new DownloadReceipts(Root, directoryId => PathOfDirectory?.Invoke(directoryId));
         Recoveries = new RecoveryActions(Root);
     }
 
@@ -111,6 +111,9 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
     /// off well past the quiet.
     /// </summary>
     internal Func<long, string, DateTime?, Func<string, bool>, Func<long?>, bool>? MayBeForming { get; set; }
+
+    /// <summary>The watcher's answer to where the directory with an identity lies, by its path relative to the root, or null where it holds no such directory.</summary>
+    internal Func<long, string?>? PathOfDirectory { get; set; }
 
     /// <summary>Gets or sets the store of content baselines behind each file's revision identifier.</summary>
     public IContentBaselines ContentBaselines
@@ -310,7 +313,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
             // and stamped differently from the status they are compared with.
             Content.WaitPastStamp(located.Stat);
             Linux.WriteBack(located.Handle);
-            return new LocalSourceRevision(located.DetachHandle(), located.Stat, Content, located.Id, Root.IsOnPinnedMount);
+            return new LocalSourceRevision(located.DetachHandle(), located.Stat, Content, located.ObjectId, Root.IsOnPinnedMount);
         }, cancellationToken);
     }
 
@@ -328,15 +331,20 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
         {
             using var root = Root.OpenRoot();
             using var located = Locate(root, info);
-            ThrowIfMetadataMismatch(info, located);
             if (located.Stat.IsDirectory)
             {
                 throw ConfinedRoot.Failure(FileSystemErrorCode.MetadataMismatch, info.Id, "A file version was requested for a folder");
             }
 
+            // This request replaces what the file holds, so it is judged by the file as it stands and not as it was last
+            // described: a write since then that put the size and the date back shows only in the status change time. A
+            // file whose status change time has not moved is not read.
+            Content.Observe(located.ObjectId, located.Stat, located.Handle);
+            ThrowIfMetadataMismatch(info, located);
+
             // The commit refuses a file whose version moved while the download ran, which only a stamped write can move.
             Linux.WriteBack(located.Handle);
-            var original = new OriginalFile(located.Id, located.Stat.Version, located.Stat.ContentVersion);
+            var original = new OriginalFile(located.Id, located.ObjectId, located.Stat.Version, located.Stat.ContentVersion);
 
             // The engine marks an overwrite that must keep the previous local bytes with the Archive attribute.
             var backupRequested = info.Attributes.HasFlag(FileAttributes.Archive);
@@ -412,7 +420,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
             var size = Root.SizeOf(root, located);
             var manifest = new RecoveryManifest(
                 located.RelativePath,
-                located.Id,
+                located.ObjectId,
                 located.Stat.IsDirectory,
                 size,
                 located.Stat.ModifiedUtc,
@@ -465,7 +473,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
                 var size = Root.SizeOf(root, target);
                 var manifest = new RecoveryManifest(
                     path,
-                    target.Id,
+                    target.ObjectId,
                     target.Stat.IsDirectory,
                     size,
                     target.Stat.ModifiedUtc,
@@ -558,14 +566,11 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
                 using var located = RefusedOpen?.Invoke(relativePath) is { } refused
                     ? throw new LinuxCallException("openat2", refused)
                     : Root.OpenChild(root, parent, parentPath, name, expectedId: default, expectDirectory: null, ownsParent: false);
-                if (located.Stat.IsRegularFile && located.Stat.LinkCount > 1)
+                // A new name of a file already described reads as a write to a new file, and nothing was written, so a file
+                // with several names is left to the comparison its description makes.
+                if (written && located.Stat is { IsRegularFile: true, LinkCount: 1 })
                 {
-                    return EntryReading.NeedsListing;
-                }
-
-                if (written && located.Stat.IsRegularFile)
-                {
-                    Content.Advance(located.Id, located.Stat);
+                    Content.Advance(located.ObjectId, located.Stat);
                 }
 
                 // A change the watcher reports reads no listing, so the report of a name the engine ignores is kept
@@ -579,7 +584,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
                     Coverage.Forget(relativePath);
                 }
 
-                return EntryReading.Present(ToInfo(located));
+                return EntryReading.Present(ToInfo(located), located.ObjectId);
             }
             catch (FileSystemClientException<long> exception) when (exception.ErrorCode == FileSystemErrorCode.PathNotFound)
             {
@@ -755,19 +760,20 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
     }
 
     internal NodeInfo<long> ToInfo(Located located) =>
-        ToInfo(located.Name, located.RelativePath, located.ParentId, located.Id, located.Stat, located.Handle);
+        ToInfo(located.Name, located.RelativePath, located.ParentId, located.Id, located.ObjectId, located.Stat, located.Handle);
 
     /// <summary>The engine's view of an opened object, reported to the watcher's map as observed when it has a name.</summary>
     /// <param name="name">The object's name, empty for the root.</param>
     /// <param name="relativePath">The object's path relative to the root.</param>
     /// <param name="parentId">The identity of the directory holding it.</param>
-    /// <param name="id">The object's identity.</param>
+    /// <param name="id">The identity the engine knows the object by.</param>
+    /// <param name="objectId">The object's own identity, under which a file's content baseline is kept.</param>
     /// <param name="stat">The object's status as just read through <paramref name="handle"/>.</param>
     /// <param name="handle">
     /// An open handle on the object; for a file, its dirty pages are written back before a baseline is stored, and its
     /// content is read when it has to be compared with its baseline.
     /// </param>
-    internal NodeInfo<long> ToInfo(string name, string relativePath, long parentId, long id, StatxBuffer stat, SafeFileHandle handle)
+    private NodeInfo<long> ToInfo(string name, string relativePath, long parentId, long id, long objectId, StatxBuffer stat, SafeFileHandle handle)
     {
         var info = stat.IsDirectory
             ? NodeInfo<long>.Directory()
@@ -785,7 +791,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
             .WithPath(relativePath)
             .WithName(name)
             .WithLastWriteTimeUtc(stat.ModifiedUtc)
-            .WithRevisionId(stat.IsDirectory ? null : Content.Observe(id, stat, handle));
+            .WithRevisionId(stat.IsDirectory ? null : Content.Observe(objectId, stat, handle));
     }
 
     /// <summary>
@@ -811,7 +817,7 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
 
     internal void ThrowIfMetadataMismatch(NodeInfo<long> expected, Located actual)
     {
-        if (!actual.Stat.IsDirectory && expected.RevisionId is { } revision && revision != Content.Current(actual.Id, actual.Stat))
+        if (!actual.Stat.IsDirectory && expected.RevisionId is { } revision && revision != Content.Current(actual.ObjectId, actual.Stat))
         {
             throw ConfinedRoot.Failure(FileSystemErrorCode.MetadataMismatch, expected.Id, "The file's contents changed since it was checked");
         }
@@ -982,15 +988,9 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
             }
 
             if (entry.IsRegularFile && (MayBeForming is { } mayBeForming
-                ? mayBeForming(directory.Id, name, entry.HasBirthTime ? entry.CreatedUtc : null, sibling => listedNames.Contains(sibling) && MayBeFile(directory.Handle, sibling), () => ReadIdentity(directory.Handle, name, entry))
+                ? mayBeForming(directory.Id, name, entry.HasBirthTime ? entry.CreatedUtc : null, sibling => listedNames.Contains(sibling) && MayBeFile(directory.Handle, sibling), () => ReadIdentity(directory, name, entry))
                 : Forming.IsHeld(directory.Id, name)))
             {
-                continue;
-            }
-
-            if (entry.IsRegularFile && entry.LinkCount > 1)
-            {
-                gaps.Add((childPath, CoverageGapKind.HardLink));
                 continue;
             }
 
@@ -1018,12 +1018,12 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
             using (handle)
             {
                 var opened = Linux.Stat(handle);
-                if (opened.Inode != entry.Inode || !ConfinedRoot.TryIdentity(handle, opened, out var identity))
+                if (opened.Inode != entry.Inode || !ConfinedRoot.TryIdentity(handle, opened, out var objectId))
                 {
                     throw ConfinedRoot.Failure(FileSystemErrorCode.SharingViolation, info.Id, "An item changed while the folder was being read");
                 }
 
-                children.Add(ToInfo(name, childPath, directory.Id, identity, opened, handle));
+                children.Add(ToInfo(name, childPath, directory.Id, ConfinedRoot.IdentityAt(directory.Id, name, objectId, opened), objectId, opened, handle));
             }
         }
 
@@ -1063,14 +1063,16 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
         }
     }
 
-    /// <summary>The identity of the file a listing found at a name, or null when it is gone, replaced or refused since it was stated.</summary>
-    private long? ReadIdentity(SafeFileHandle directory, string name, StatxBuffer entry)
+    /// <summary>The identity a listing gives the file it found at a name, or null when it is gone, replaced or refused since it was stated.</summary>
+    private long? ReadIdentity(Located directory, string name, StatxBuffer entry)
     {
         try
         {
-            using var handle = Root.OpenEntry(directory, name, entry, expectedId: default);
+            using var handle = Root.OpenEntry(directory.Handle, name, entry, expectedId: default);
             var opened = Linux.Stat(handle);
-            return opened.Inode == entry.Inode && ConfinedRoot.TryIdentity(handle, opened, out var identity) ? identity : null;
+            return opened.Inode == entry.Inode && ConfinedRoot.TryIdentity(handle, opened, out var objectId)
+                ? ConfinedRoot.IdentityAt(directory.Id, name, objectId, opened)
+                : null;
         }
         catch (Exception exception) when (exception is LinuxCallException or FileSystemClientException<long>)
         {
@@ -1080,14 +1082,17 @@ public sealed class LinuxFileSystemClient : IFileSystemClient<long>
 }
 
 /// <summary>What the watcher learned from reading one directory entry.</summary>
-internal sealed record EntryReading(EntryReadingKind Kind, NodeInfo<long>? Info)
+/// <param name="Kind">What is at the name.</param>
+/// <param name="Info">For an object present there, the engine's view of it.</param>
+/// <param name="ObjectId">For an object present there, its own identity, which every name of a file shares.</param>
+internal sealed record EntryReading(EntryReadingKind Kind, NodeInfo<long>? Info, long ObjectId = default)
 {
     public static readonly EntryReading Absent = new(EntryReadingKind.Absent, null);
     public static readonly EntryReading ParentMoved = new(EntryReadingKind.ParentMoved, null);
     public static readonly EntryReading NeedsListing = new(EntryReadingKind.NeedsListing, null);
     public static readonly EntryReading Withheld = new(EntryReadingKind.Withheld, null);
 
-    public static EntryReading Present(NodeInfo<long> info) => new(EntryReadingKind.Present, info);
+    public static EntryReading Present(NodeInfo<long> info, long objectId) => new(EntryReadingKind.Present, info, objectId);
 }
 
 internal enum EntryReadingKind
@@ -1101,7 +1106,7 @@ internal enum EntryReadingKind
     /// <summary>The directory is no longer at the path the watcher holds for it.</summary>
     ParentMoved,
 
-    /// <summary>The entry needs the hold rules of a full listing: a hard link, a mount point, an open refused for want of permission or a race while opening.</summary>
+    /// <summary>The entry needs the hold rules of a full listing: a mount point, an open refused for want of permission or a race while opening.</summary>
     NeedsListing,
 
     /// <summary>The entry is held back from the engine while a new root's first synchronisation runs.</summary>
@@ -1111,5 +1116,17 @@ internal enum EntryReadingKind
 /// <summary>A directory opened for watching; the parent is unknown (default) for the walk's starting directory.</summary>
 internal readonly record struct WatchedDirectory(string RelativePath, long Id, long ParentId, string Name, SafeFileHandle Handle);
 
-/// <summary>A regular file under a root, with the identity, size and SHA-1 it had when read.</summary>
-public sealed record LocalFileState(string RelativePath, long Id, long Size, ReadOnlyMemory<byte> Sha1);
+/// <summary>A regular file under a root, as it was when read.</summary>
+/// <param name="RelativePath">Its path relative to the root.</param>
+/// <param name="NameId">
+/// The identity of this one name of it, which the engine holds it under if it had others when it was last described,
+/// whatever number it has now.
+/// </param>
+/// <param name="ObjectId">
+/// The file's own identity, which every name of it shares and which it keeps when it moves into the recovery area. The
+/// engine holds it under this one if it had a single name when it was last described.
+/// </param>
+/// <param name="LinkCount">How many names it has, wherever they are.</param>
+/// <param name="Size">Its size in bytes.</param>
+/// <param name="Sha1">The SHA-1 of its content.</param>
+public sealed record LocalFileState(string RelativePath, long NameId, long ObjectId, uint LinkCount, long Size, ReadOnlyMemory<byte> Sha1);

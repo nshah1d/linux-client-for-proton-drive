@@ -74,7 +74,7 @@ public sealed class WatcherTests
         Assert.Equal(info.Id, entry.Id);
         Assert.Equal(tree.RootId, entry.ParentId);
         Assert.Equal("x.txt", entry.Name);
-        Assert.Equal(7, entry.Size);
+        Assert.Equal((null, 7L), (entry.Size, entry.SizeOnStorage));
         Assert.Equal(info.RevisionId, entry.RevisionId);
         Assert.NotNull(entry.RevisionId);
     }
@@ -94,7 +94,7 @@ public sealed class WatcherTests
         var entry = Assert.Single(await DrainAsync(watcher, batches));
 
         Assert.Equal(before.Id, entry.Id);
-        Assert.Equal(before.Size, entry.Size);
+        Assert.Equal(before.Size, entry.SizeOnStorage);
         Assert.Equal(before.LastWriteTimeUtc, entry.LastWriteTimeUtc);
         Assert.NotEqual(before.RevisionId, entry.RevisionId);
         Assert.Equal(entry.RevisionId, (await tree.FileInfoAsync("f.txt")).RevisionId);
@@ -313,7 +313,7 @@ public sealed class WatcherTests
     {
         using var tree = new TestTree();
         tree.Write("case/Readme.md", "r");
-        tree.Write("link/f.txt", "f");
+        Directory.CreateDirectory(tree.Full("locked"));
         Directory.CreateDirectory(tree.Full("raw"));
         using var watcher = await ReadyAsync(tree);
         var batches = Collect(watcher);
@@ -322,7 +322,8 @@ public sealed class WatcherTests
         Assert.Equal(EventLogChangeType.Skipped, Assert.Single(await DrainAsync(watcher, batches)).ChangeType);
         await ReadAllAsync(tree);
 
-        Os.HardLink(tree.Full("link/f.txt"), tree.Full("link/g.txt"));
+        tree.Client.RefusedOpen = path => path == "locked/f.txt" ? Linux.EACCES : null;
+        tree.Write("locked/f.txt", "f");
         Assert.Equal(EventLogChangeType.Skipped, Assert.Single(await DrainAsync(watcher, batches)).ChangeType);
         await ReadAllAsync(tree);
 
@@ -331,14 +332,9 @@ public sealed class WatcherTests
     }
 
     /// <summary>
-    /// A hard link asks for a re-read and costs the drain's other names nothing: a directory created in the same drain is
-    /// reported and watched, with everything beneath it, and reports from then on.
+    /// A name that collides with another by case asks for a re-read and costs the drain's other names nothing: a directory
+    /// created in the same drain is reported and watched, with everything beneath it, and reports from then on.
     /// </summary>
-    [Fact]
-    public Task ADirectoryCreatedBesideAHardLinkIsWatched() =>
-        ADirectoryCreatedInTheSameDrainIsWatchedAsync(tree => Os.HardLink(tree.Full("a/f.txt"), tree.Full("a/g.txt")));
-
-    /// <summary>A name that collides with another by case costs a directory created in the same drain nothing either.</summary>
     [Fact]
     public Task ADirectoryCreatedBesideACaseCollisionIsWatched() =>
         ADirectoryCreatedInTheSameDrainIsWatchedAsync(tree => tree.Write("a/F.txt", "F"));
@@ -382,20 +378,21 @@ public sealed class WatcherTests
     }
 
     /// <summary>
-    /// A file replaced beside a hard link is reported as in any drain, the old object away before the new one arrives. The
-    /// listing of their directory is refused while the link stands, so nothing else would tell the engine of it.
+    /// A file replaced beside one that cannot be opened is reported as in any drain, the old object away before the new one
+    /// arrives. The listing of their directory is refused while the other stands, so nothing else would tell the engine of
+    /// it.
     /// </summary>
     [Fact]
-    public async Task AFileReplacedBesideAHardLinkReportsTheOldObjectAwayBeforeTheNewOne()
+    public async Task AFileReplacedBesideOneThatCannotBeOpenedReportsTheOldObjectAwayBeforeTheNewOne()
     {
         using var tree = new TestTree();
-        tree.Write("a/f.txt", "f");
         tree.Write("a/x.txt", "one");
         using var watcher = await ReadyAsync(tree);
         var batches = Collect(watcher);
         var before = await tree.FileInfoAsync("a/x.txt");
 
-        Os.HardLink(tree.Full("a/f.txt"), tree.Full("a/g.txt"));
+        tree.Client.RefusedOpen = path => path == "a/locked.txt" ? Linux.EACCES : null;
+        tree.Write("a/locked.txt", "l");
         var replacement = Path.Combine(tree.Container, "replacement");
         await File.WriteAllTextAsync(replacement, "two", Cancel);
         File.Move(replacement, tree.Full("a/x.txt"), overwrite: true);
@@ -461,8 +458,164 @@ public sealed class WatcherTests
     }
 
     /// <summary>
-    /// A file renamed and then given a second name is missing from its old name and unread at its new ones, so the drain
-    /// cannot tell whether it is gone: its content baseline stays for the listing that next describes it.
+    /// A file moved into a directory created in the same drain raises no event there, so the drain cannot tell it from one
+    /// deleted, and its content baseline stays for the listing of that directory.
+    /// </summary>
+    [Fact]
+    public async Task AFileMovedIntoANewDirectoryKeepsItsContentBaseline()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+
+        Directory.CreateDirectory(tree.Full("new"));
+        File.Move(tree.Full("a/f.txt"), tree.Full("new/f.txt"));
+        await DrainAsync(watcher, batches);
+
+        Assert.NotNull(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// A file whose access time is set just before it moves into a new directory is one name with two events in the drain,
+    /// and the move among them is what counts, so its content baseline stays.
+    /// </summary>
+    [Fact]
+    public async Task AFileChangedAndThenMovedIntoANewDirectoryKeepsItsContentBaseline()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+
+        File.SetLastAccessTimeUtc(tree.Full("a/f.txt"), DateTime.UtcNow);
+        Directory.CreateDirectory(tree.Full("new"));
+        File.Move(tree.Full("a/f.txt"), tree.Full("new/f.txt"));
+        await DrainAsync(watcher, batches);
+
+        Assert.NotNull(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// A file moved into a new directory after the drain that finds the directory has read its events, and before that drain
+    /// places the watch, leaves only its departure, for the drain that follows. Its content baseline stays there too.
+    /// </summary>
+    [Fact]
+    public async Task AFileMovedIntoANewDirectoryBeforeItsWatchKeepsItsContentBaseline()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+
+        Directory.CreateDirectory(tree.Full("new"));
+        var moved = false;
+        tree.Client.Observed += (_, name, _, _) =>
+        {
+            if (name == "new" && !moved)
+            {
+                moved = true;
+                File.Move(tree.Full("a/f.txt"), tree.Full("new/f.txt"));
+            }
+        };
+        Assert.Equal("new", Assert.Single(await DrainAsync(watcher, batches)).Path);
+        Assert.True(moved);
+
+        var departure = Assert.Single(await DrainAsync(watcher, batches));
+
+        Assert.Equal((EventLogChangeType.DeletedOrMovedFrom, "a/f.txt"), (departure.ChangeType, departure.Path));
+        Assert.NotNull(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// A file moved into a directory the watcher holds and no listing has read is left to that listing, and is not gone, so
+    /// its content baseline stays.
+    /// </summary>
+    [Fact]
+    public async Task AFileMovedIntoADirectoryNotYetListedKeepsItsContentBaseline()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+        Directory.CreateDirectory(tree.Full("new"));
+        await DrainAsync(watcher, batches);
+        tree.Write("a/other.txt", "o");
+        await DrainAsync(watcher, batches);
+
+        File.Move(tree.Full("a/f.txt"), tree.Full("new/f.txt"));
+        await DrainAsync(watcher, batches);
+
+        Assert.NotNull(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>A file deleted while nothing hides where it might have gone is forgotten.</summary>
+    [Fact]
+    public async Task AFileDeletedByItselfIsForgotten()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+
+        File.Delete(tree.Full("a/f.txt"));
+        await DrainAsync(watcher, batches);
+
+        Assert.Null(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// Files deleted while a tool makes directories, in the drain that finds one and in the next, are forgotten as any
+    /// deleted file is, so what the store holds follows the files and not the churn.
+    /// </summary>
+    [Fact]
+    public async Task FilesDeletedBesideANewDirectoryAreForgotten()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        tree.Write("a/g.txt", "g");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var (first, second) = (await tree.FileInfoAsync("a/f.txt"), await tree.FileInfoAsync("a/g.txt"));
+
+        Directory.CreateDirectory(tree.Full("new"));
+        File.Delete(tree.Full("a/f.txt"));
+        await DrainAsync(watcher, batches);
+        File.Delete(tree.Full("a/g.txt"));
+        await DrainAsync(watcher, batches);
+
+        Assert.Null(tree.Client.ContentBaselines.Find(first.Id));
+        Assert.Null(tree.Client.ContentBaselines.Find(second.Id));
+    }
+
+    /// <summary>A new directory hides where a file moved to for the drain that finds it and the next, and for none after them.</summary>
+    [Fact]
+    public async Task AFileMovedOutLongAfterADirectoryWasMadeIsForgotten()
+    {
+        using var tree = new TestTree();
+        tree.Write("a/f.txt", "f");
+        using var watcher = await ReadyAsync(tree);
+        var batches = Collect(watcher);
+        var file = await tree.FileInfoAsync("a/f.txt");
+        Directory.CreateDirectory(tree.Full("new"));
+        await DrainAsync(watcher, batches);
+        tree.Write("a/other.txt", "o");
+        await DrainAsync(watcher, batches);
+
+        File.Move(tree.Full("a/f.txt"), Path.Combine(tree.Container, "f.txt"));
+        await DrainAsync(watcher, batches);
+
+        Assert.Null(tree.Client.ContentBaselines.Find(file.Id));
+    }
+
+    /// <summary>
+    /// A file renamed and then given a second name is missing from its old name and met at its new ones under identities of
+    /// their own. It is the same file, so its content baseline stays.
     /// </summary>
     [Fact]
     public async Task AFileRenamedAndHardLinkedKeepsItsContentBaseline()
@@ -781,7 +934,7 @@ public sealed class WatcherTests
         }
 
         var entry = Assert.Single(await DrainAsync(watcher, batches));
-        Assert.Equal(("large.bin", 2048L), (entry.Name, entry.Size));
+        Assert.Equal(("large.bin", 2048L), (entry.Name, entry.SizeOnStorage));
         Assert.Equal(0, watcher.HeldCount);
     }
 
@@ -1269,7 +1422,11 @@ public sealed class WatcherTests
     }
 }
 
-/// <summary>The serialised collection for tests that change a limit of the whole process.</summary>
+/// <summary>
+/// The serialised collection for tests that change a limit of the whole process, or that start another program: until it
+/// becomes that program, the child holds every descriptor this process has open, which a lease or an unmount in a test
+/// beside it would meet as a file in use.
+/// </summary>
 [CollectionDefinition(nameof(ProcessLimits), DisableParallelization = true)]
 public sealed class ProcessLimits;
 

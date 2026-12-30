@@ -509,12 +509,7 @@ public sealed partial class SyncDriver : IAsyncDisposable
                 _registry.SetNaming(root.Id, Naming);
             }
 
-            if (runtime.PendingAdoption)
-            {
-                // A rebuilt engine knows nothing the receipts describe; adoption decides those files by their bytes.
-                _journal.LocalCommits.SettleAll(root.Id);
-            }
-            else if (runtime.Attempts is { } attemptGuard)
+            if (!runtime.PendingAdoption && runtime.Attempts is { } attemptGuard)
             {
                 starting("checking changes already sent to Proton Drive");
                 var reported = -1;
@@ -563,11 +558,13 @@ public sealed partial class SyncDriver : IAsyncDisposable
     /// </summary>
     private void RecoverLocalWrites(RootRuntime runtime)
     {
+        // A rebuilt engine knows nothing the receipts describe, and adoption decides the files at their paths by their bytes.
+        // The receipts stay open through it, because it reads no hidden name, and the pass that settles then settles them.
         if (!runtime.PendingAdoption)
         {
             var holds = runtime.Receipts.RecoverAtStart(
                 runtime.Local.Receipts,
-                identity => runtime.Host.KnowsLocalObject(identity, LocalCommitReceipts.LocalVolumeId),
+                (identity, name) => runtime.Host.KnowsLocalObject(identity, LocalCommitReceipts.LocalVolumeId, name),
                 identity => runtime.Host.RemoteIdentityOfLocal(identity, LocalCommitReceipts.LocalVolumeId));
             if (holds.Count > 0)
             {
@@ -1140,7 +1137,7 @@ public sealed partial class SyncDriver : IAsyncDisposable
                 var entryId = Required(args, "entry_id");
                 var discarded = local.Recoveries.Files(entryId);
                 local.Recoveries.Discard(entryId, Required(args, "original_path"));
-                _journal.Retirements.Forget(operation.RootId, discarded.Select(file => file.Id));
+                _journal.Retirements.Forget(operation.RootId, WithNoNameLeft(discarded, discarded.Select(file => file.ObjectId)));
                 foreach (var conflict in _journal.Conflicts.Open(operation.RootId).Where(conflict => conflict.Kind == DeletionGuard.ConflictKind && EntryOf(conflict.RecoveryPath) == entryId))
                 {
                     _journal.Conflicts.Decide(conflict.Id, "discarded");
@@ -1692,7 +1689,8 @@ public sealed partial class SyncDriver : IAsyncDisposable
         {
             runtime.Receipts.SettleHeld(
                 runtime.Local.Receipts,
-                identity => runtime.Host.KnowsLocalObject(identity, LocalCommitReceipts.LocalVolumeId),
+                path => runtime.Exclusions.Excludes(path, isDirectory: false),
+                (identity, name) => runtime.Host.KnowsLocalObject(identity, LocalCommitReceipts.LocalVolumeId, name),
                 identity => runtime.Host.RemoteIdentityOfLocal(identity, LocalCommitReceipts.LocalVolumeId));
         }
 
@@ -1935,7 +1933,7 @@ public sealed partial class SyncDriver : IAsyncDisposable
 
                 if (condition == StoreCondition.Damaged)
                 {
-                    Quarantine(root.Id, directory, Directory.GetFiles(directory, BaselineStore + "*"), $"The saved file comparison data in {BaselineStore} is damaged; changed files will be checked again");
+                    Quarantine(root.Id, directory, Directory.GetFiles(directory, BaselineStore + "*"), $"The saved file comparison data in {BaselineStore} is damaged; every file will be checked again, and some may be uploaded once more");
                 }
             }
         }

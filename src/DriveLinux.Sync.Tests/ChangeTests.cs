@@ -8,8 +8,8 @@ namespace DriveLinux.Sync.Tests;
 
 /// <summary>
 /// Local changes of every shape: saves through a temporary file, a file added and deleted before upload, rename chains, a
-/// file replaced by a folder, content rewritten during synchronisation, unusual and hostile names, hard links and invalid
-/// names, a directory swapped for a symlink, and a rename onto a temporary name.
+/// file replaced by a folder, content rewritten during synchronisation, unusual, hostile and invalid names, a directory
+/// swapped for a symlink, and a rename onto a temporary name.
 /// </summary>
 public sealed class ChangeTests
 {
@@ -205,23 +205,20 @@ public sealed class ChangeTests
     }
 
     [Fact]
-    public async Task HardLinkAndInvalidNameAfterSyncHoldTheirDirectoriesUnchanged()
+    public async Task InvalidNameAfterSyncHoldsItsDirectoryUnchanged()
     {
         await using var world = await StartedAsync();
-        world.WriteLocal("h/f.txt", Content("f", 1));
         world.WriteLocal("n/g.txt", Content("g", 1));
         await world.SyncAsync();
         var before = world.RemoteSnapshot();
         world.RemoteEffects();
 
-        Os.HardLink(world.Full("h/f.txt"), world.Full("h/link.txt"));
         Os.FileWithRawName(world.Full("n"), [0x62, 0xFE]);
         File.Delete(world.Full("n/g.txt"));
         await world.SyncAsync();
 
         Assert.Equal(before, world.RemoteSnapshot());
         Assert.Empty(world.RemoteEffects());
-        Assert.Contains(world.Coverage.Gaps, gap => gap.Kind == CoverageGapKind.HardLink);
         Assert.Contains(world.Coverage.Gaps, gap => gap.Kind == CoverageGapKind.InvalidName);
     }
 

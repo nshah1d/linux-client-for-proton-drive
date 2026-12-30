@@ -335,7 +335,7 @@ public sealed class ActivityTests
         await page.UpdateAsync(Status(root), Cancel);
 
         Assert.Equal(
-            [("build", "Documents", "Excluded by this folder's rules"), ("photos/link", "Documents", "Links, devices, sockets and pipes can't sync"), ("odd", "Documents", "a_kind_not_yet_named")],
+            [("build", "Documents", "Excluded by this folder's rules"), ("photos/link", "Documents", "Symbolic links, devices, sockets and pipes can't sync"), ("odd", "Documents", "a_kind_not_yet_named")],
             page.Coverage.Select(row => (row.Path, row.Folder, row.Text)).ToArray());
         Assert.Equal(("Not synced (3)", true, true, 0), (page.CoverageHeading, page.HasCoverage, page.HasContent, page.Attention));
         Assert.False(page.ShowIdle);
@@ -364,7 +364,7 @@ public sealed class ActivityTests
         await page.UpdateAsync(Status(root), Cancel);
 
         Assert.Equal(
-            ["Links, devices, sockets and pipes can't sync (150)", "Excluded by this folder's rules (1)", "Temporary files from other apps (1)"],
+            ["Symbolic links, devices, sockets and pipes can't sync (150)", "Excluded by this folder's rules (1)", "Temporary files from other apps (1)"],
             page.CoverageGroups.Select(group => group.Heading).ToArray());
         Assert.Equal("Documents/vendor/headers/h0.h", page.CoverageGroups[0].Rows[0].Shown);
         Assert.Equal("Not synced (152)", page.CoverageHeading);

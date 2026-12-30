@@ -17,7 +17,7 @@ public sealed record SharedChoice(string Name, bool Usable, string? Reason)
 public sealed partial class AddFolderViewModel(string localPath, Func<AddFolderViewModel, Task> plan, Action cancel) : ObservableObject
 {
     /// <summary>What a folder's backup keeps and what it leaves out, as the add-folder page and its confirmation both say it.</summary>
-    public const string WhatItKeeps = "Files and folders sync both ways with Proton Drive, including changes and deletions. Links, devices, temporary files from other apps and excluded items are left out. See Activity for the list.";
+    public const string WhatItKeeps = "Files and folders sync both ways with Proton Drive, including changes and deletions. Symbolic links, devices, temporary files from other apps and excluded items are left out. See Activity for the list.";
 
     public string LocalPath { get; } = localPath;
 

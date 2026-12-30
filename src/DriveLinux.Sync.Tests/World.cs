@@ -138,7 +138,9 @@ internal sealed class World : IAsyncDisposable
     {
         var report = await Host!.RunUntilQuiescentAsync(maxPasses, Cancel).ConfigureAwait(false);
         Assert.Null(report.Failure);
-        Assert.True(report.Quiescent, $"the engine did not settle within {maxPasses} passes");
+        Assert.True(
+            report.Quiescent,
+            $"the engine did not settle within {maxPasses} passes, with {string.Join(" and ", Host.Outstanding())}; last logged:\n{string.Join('\n', Log.Entries.TakeLast(12))}");
         return report;
     }
 

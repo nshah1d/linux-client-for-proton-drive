@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DriveLinux.Local;
+using DriveLinux.Testing;
 using Xunit;
 using static DriveLinux.Sync.Tests.World;
 
@@ -19,7 +20,10 @@ namespace DriveLinux.Sync.Tests;
 /// <remarks>
 /// It runs only when DRIVE_LINUX_ENVELOPE names a file count, and writes its readings to the file DRIVE_LINUX_ENVELOPE_OUT
 /// names, so the ordinary build never pays for it. Files go a thousand to a directory and hold one byte each, so the
-/// measurement follows the namespace rather than content.
+/// measurement follows the namespace rather than content. With DRIVE_LINUX_ENVELOPE_NAMES above one, each file on the disk
+/// has that many names, spread over the directories, fewer for the few left over where the count does not divide, and the
+/// count is of names: the same tree to the engine, so any difference between the two readings is what links cost. With
+/// DRIVE_LINUX_ENVELOPE_DATED set to 1, every file is given an old modification time, as a dated copy has.
 /// </remarks>
 public sealed class EnvelopeScaleTests
 {
@@ -29,6 +33,9 @@ public sealed class EnvelopeScaleTests
         var requested = Environment.GetEnvironmentVariable("DRIVE_LINUX_ENVELOPE");
         Assert.SkipUnless(int.TryParse(requested, out var count) && count > 0, "The envelope measurement runs only when DRIVE_LINUX_ENVELOPE names a file count");
         var output = Environment.GetEnvironmentVariable("DRIVE_LINUX_ENVELOPE_OUT") ?? Path.Combine(AppContext.BaseDirectory, $"envelope-{count}.json");
+        var names = int.TryParse(Environment.GetEnvironmentVariable("DRIVE_LINUX_ENVELOPE_NAMES"), out var asked) ? asked : 1;
+        var distinct = (count + names - 1) / names;
+        var dated = Environment.GetEnvironmentVariable("DRIVE_LINUX_ENVELOPE_DATED") == "1";
 
         await using var world = new DriverWorld();
         var root = world.Register("r");
@@ -42,10 +49,22 @@ public sealed class EnvelopeScaleTests
                 Directory.CreateDirectory(directory);
             }
 
-            File.WriteAllBytes(Path.Combine(directory, $"f{index % 1000:D3}"), [(byte)index]);
+            var file = Path.Combine(directory, $"f{index % 1000:D3}");
+            if (index < distinct)
+            {
+                File.WriteAllBytes(file, [(byte)index]);
+                if (dated)
+                {
+                    File.SetLastWriteTimeUtc(file, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(index));
+                }
+            }
+            else
+            {
+                Os.HardLink(Path.Combine(path, $"d{index % distinct / 1000:D5}", $"f{index % distinct % 1000:D3}"), file);
+            }
         }
 
-        var record = new JsonObject { ["files"] = count, ["directories"] = (count + 999) / 1000, ["write_seconds"] = Seconds(clock) };
+        var record = new JsonObject { ["files"] = count, ["names_per_file"] = names, ["dated"] = dated, ["directories"] = (count + 999) / 1000, ["write_seconds"] = Seconds(clock) };
         record["before"] = Reading();
 
         clock.Restart();
@@ -79,7 +98,7 @@ public sealed class EnvelopeScaleTests
         record["quiet_passes_work"] = Since(world, ref work);
         record["after_quiet_pass"] = Reading();
 
-        var changed = Change(path, count);
+        var changed = Change(path, count, names);
         clock.Restart();
         passes = 0;
         do
@@ -97,7 +116,7 @@ public sealed class EnvelopeScaleTests
         Assert.Equal(world.LocalSnapshot("r"), world.RemoteTree(root).Snapshot());
 
         // Exactly one change, so the work it costs at each root size shows directly whether a change costs the tree.
-        File.WriteAllBytes(Path.Combine(path, $"d{count / 2 / 1000:D5}", $"f{count / 2 % 1000:D3}"), [9, 9, 9, 9]);
+        Replace(Path.Combine(path, $"d{count / 2 / 1000:D5}", $"f{count / 2 % 1000:D3}"), [9, 9, 9, 9], names);
         clock.Restart();
         Assert.Equal(RootState.UpToDate, Assert.Single(await world.PassAsync()).State);
         record["one_change_seconds"] = Seconds(clock);
@@ -132,13 +151,13 @@ public sealed class EnvelopeScaleTests
     /// Edits, adds and removes a fixed number of files spread across the root's directories, leaving the file count as it
     /// was, and returns what it did.
     /// </summary>
-    private static JsonObject Change(string path, int count)
+    private static JsonObject Change(string path, int count, int names)
     {
         var directories = (count + 999) / 1000;
         for (var index = 0; index < Edited; index++)
         {
             var file = index * (count / Edited);
-            File.WriteAllBytes(Path.Combine(path, $"d{file / 1000:D5}", $"f{file % 1000:D3}"), [(byte)file, 1, 2]);
+            Replace(Path.Combine(path, $"d{file / 1000:D5}", $"f{file % 1000:D3}"), [(byte)file, 1, 2], names);
         }
 
         for (var index = 0; index < Removed; index++)
@@ -153,6 +172,20 @@ public sealed class EnvelopeScaleTests
         }
 
         return new JsonObject { ["edited"] = Edited, ["added"] = Added, ["removed"] = Removed };
+    }
+
+    /// <summary>
+    /// Writes a file's new content. One with several names is given it as a new file at this name alone, as an editor's save
+    /// gives it, so a change made at one name is a change of one name at every size.
+    /// </summary>
+    private static void Replace(string file, byte[] content, int names)
+    {
+        if (names > 1)
+        {
+            File.Delete(file);
+        }
+
+        File.WriteAllBytes(file, content);
     }
 
     private static double Seconds(Stopwatch clock) => Math.Round(clock.Elapsed.TotalSeconds, 2);

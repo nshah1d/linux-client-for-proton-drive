@@ -16,7 +16,8 @@ namespace DriveLinux.Sync;
 /// </para>
 /// <para>
 /// This connection sees only what the store has committed, and the adapter holds a transaction open between its units, so
-/// a change made since the last commit is not seen here. A file renamed since then is still held by its identity.
+/// a change made since the last commit is not seen here. A file with one name that was renamed since then is still held by
+/// its identity.
 /// </para>
 /// </remarks>
 internal sealed class EngineKnownNames(string localStorePath, int volumeId)

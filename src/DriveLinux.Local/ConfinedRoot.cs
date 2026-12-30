@@ -218,7 +218,14 @@ internal sealed class ConfinedRoot
     }
 
     /// <summary>Opens an entry of an already opened directory and reads its identity.</summary>
-    /// <remarks>When <paramref name="ownsParent"/> is set, disposing the result also disposes <paramref name="parent"/>.</remarks>
+    /// <remarks>
+    /// <para>
+    /// A file is the one expected when the expected identity is its own or that of this name of it. Either proves the
+    /// same object, and which of them the engine holds is only a matter of how many names the file had when it was last
+    /// described, so a link made or removed since then never refuses a request.
+    /// </para>
+    /// <para>When <paramref name="ownsParent"/> is set, disposing the result also disposes <paramref name="parent"/>.</para>
+    /// </remarks>
     internal Located OpenChild(VerifiedRoot root, Located parent, string parentPath, string name, long expectedId, bool? expectDirectory, bool ownsParent)
     {
         var relativePath = parentPath.Length == 0 ? name : $"{parentPath}/{name}";
@@ -254,12 +261,12 @@ internal sealed class ConfinedRoot
                 throw Failure(FileSystemErrorCode.SharingViolation, expectedId, "This item changed while it was being opened");
             }
 
-            if (!TryIdentity(handle, opened, out var identity))
+            if (!TryIdentity(handle, opened, out var objectId))
             {
                 throw Failure(FileSystemErrorCode.LocalStorageError, expectedId, "Couldn't read this item's file identifier");
             }
 
-            if (expectedId != default && identity != expectedId)
+            if (expectedId != default && expectedId != objectId && !(opened.IsRegularFile && expectedId == LocalIdentity.OfName(parent.Id, name, objectId)))
             {
                 throw Failure(FileSystemErrorCode.IdentityMismatch, expectedId, "This item changed since it was checked");
             }
@@ -269,7 +276,8 @@ internal sealed class ConfinedRoot
                 throw Failure(FileSystemErrorCode.MetadataMismatch, expectedId, directory ? "Expected a folder but found a file" : "Expected a file but found a folder");
             }
 
-            return new Located(handle, ownsHandle: true, parent, ownsParent, relativePath, name, identity, parent.Id, opened, root.Device);
+            var id = expectedId != default ? expectedId : IdentityAt(parent.Id, name, objectId, opened);
+            return new Located(handle, ownsHandle: true, parent, ownsParent, relativePath, name, id, objectId, parent.Id, opened, root.Device);
         }
         catch
         {
@@ -391,6 +399,11 @@ internal sealed class ConfinedRoot
         return path;
     }
 
+    /// <summary>The identity the engine is given for an object at a name: the object's own, unless it is a file with other names as well.</summary>
+    internal static long IdentityAt(long directoryId, string name, long objectId, StatxBuffer stat) =>
+        stat.IsRegularFile && stat.LinkCount > 1 ? LocalIdentity.OfName(directoryId, name, objectId) : objectId;
+
+    /// <summary>Reads an open object's own identity, which every name of it shares; false where the file system gives none it never reuses.</summary>
     internal static bool TryIdentity(SafeFileHandle handle, StatxBuffer stat, out long identity)
     {
         identity = default;
@@ -436,7 +449,7 @@ internal sealed class ConfinedRoot
             }
 
             var (_, name) = Split(path);
-            return new Located(handle, ownsHandle: true, parent: null, ownsParent: false, path, name, identity, parentId: default, stat, root.Device);
+            return new Located(handle, ownsHandle: true, parent: null, ownsParent: false, path, name, identity, identity, parentId: default, stat, root.Device);
         }
         catch
         {
@@ -594,7 +607,8 @@ internal sealed class ConfinedRoot
     {
         if (located.Stat.IsRegularFile)
         {
-            files.Add(new LocalFileState(located.RelativePath, located.Id, (long)located.Stat.Size, Sha1.Of(located.Handle)));
+            var nameId = LocalIdentity.OfName(located.ParentId, located.Name, located.ObjectId);
+            files.Add(new LocalFileState(located.RelativePath, nameId, located.ObjectId, located.Stat.LinkCount, (long)located.Stat.Size, Sha1.Of(located.Handle)));
             return;
         }
 
@@ -698,9 +712,13 @@ internal sealed class VerifiedRoot(SafeFileHandle handle, MountInstance mount) :
     public void Dispose() => Handle.Dispose();
 }
 
-/// <summary>Content metadata of a file as it was when a revision began, used to detect a change before commit.</summary>
+/// <summary>
+/// Content metadata of a file as it was when a revision began, used to detect a change before commit, with the identity
+/// the engine named it by and its own, which it keeps when the commit moves it to another name.
+/// </summary>
 internal sealed record OriginalFile(
     long Id,
+    long ObjectId,
     (ulong Size, long ModifiedSeconds, uint ModifiedNanoseconds, long ChangedSeconds, uint ChangedNanoseconds) Version,
     (ulong Size, long ModifiedSeconds, uint ModifiedNanoseconds) ContentVersion);
 
@@ -712,7 +730,7 @@ internal sealed class Located : IDisposable
     private bool _ownsParent;
 
     public Located(
-        SafeFileHandle handle, bool ownsHandle, Located? parent, bool ownsParent, string relativePath, string name, long id, long parentId, StatxBuffer stat, ulong device)
+        SafeFileHandle handle, bool ownsHandle, Located? parent, bool ownsParent, string relativePath, string name, long id, long objectId, long parentId, StatxBuffer stat, ulong device)
     {
         _handle = handle;
         _ownsHandle = ownsHandle;
@@ -721,6 +739,7 @@ internal sealed class Located : IDisposable
         RelativePath = relativePath;
         Name = name;
         Id = id;
+        ObjectId = objectId;
         ParentId = parent?.Id ?? parentId;
         Stat = stat;
         Device = device;
@@ -734,7 +753,14 @@ internal sealed class Located : IDisposable
 
     public string Name { get; }
 
+    /// <summary>Gets the identity the engine knows the object by: the one it was asked for by, or else the one <see cref="ConfinedRoot.IdentityAt"/> gives it at this name.</summary>
     public long Id { get; }
+
+    /// <summary>
+    /// Gets the object's own identity, which every name of a file shares and which stays when it moves to another name.
+    /// What is known of a file's content is kept under it, and so is any record of a file the client itself moves.
+    /// </summary>
+    public long ObjectId { get; }
 
     public long ParentId { get; }
 
@@ -745,7 +771,7 @@ internal sealed class Located : IDisposable
     public bool IsRoot => RelativePath.Length == 0;
 
     public static Located ForRoot(VerifiedRoot root, long rootId) =>
-        new(root.Handle, ownsHandle: false, parent: null, ownsParent: false, string.Empty, string.Empty, rootId, parentId: default, Linux.Stat(root.Handle), root.Device);
+        new(root.Handle, ownsHandle: false, parent: null, ownsParent: false, string.Empty, string.Empty, rootId, rootId, parentId: default, Linux.Stat(root.Handle), root.Device);
 
     /// <summary>Hands the object's handle to the caller, who becomes responsible for closing it.</summary>
     public SafeFileHandle DetachHandle()

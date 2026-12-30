@@ -297,6 +297,27 @@ public sealed class GuardTests
         Assert.Equal(world.LocalSnapshot("r"), world.RemoteTree(root).Snapshot());
     }
 
+    /// <summary>
+    /// A file renamed while its folder's deletion waits for its copies to be readable is still found by what it was paired
+    /// with, so its bytes are not taken for ones found nowhere else.
+    /// </summary>
+    [Fact]
+    public async Task AFileRenamedWhileItsFoldersDeletionWaitsIsStillPaired()
+    {
+        await using var world = new DriverWorld();
+        var root = await DriverSteps.SyncedAsync(world, ("d/a.txt", Content("a", 1)), ("other.txt", Content("other", 1)));
+        world.Inspector(root).NodesUnreadable = true;
+        world.WebDelete(root, "d");
+        Assert.Equal(RootState.Pending, Assert.Single(await world.PassAsync()).State);
+
+        File.Move(Path.Combine(world.RootPath("r"), "d/a.txt"), Path.Combine(world.RootPath("r"), "d/b.txt"));
+        world.Inspector(root).NodesUnreadable = false;
+        await DriverSteps.SettleAsync(world);
+
+        Assert.DoesNotContain(world.Driver!.Journal.Conflicts.Open(root.Id), conflict => conflict.Kind == DeletionGuard.ConflictKind);
+        Assert.Equal(world.LocalSnapshot("r"), world.RemoteTree(root).Snapshot());
+    }
+
     [Fact]
     public async Task UneditedFileDeletedOnTheWebLeavesNoConflict()
     {

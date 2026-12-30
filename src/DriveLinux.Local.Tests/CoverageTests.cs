@@ -33,8 +33,6 @@ public sealed class CoverageTests
         Assert.DoesNotContain(tree.Coverage.Gaps, gap => gap.RelativePath == "d/locked");
     }
 
-    private static readonly string[] BothLinkNames = ["h/x.txt", "h/y.txt"];
-
     private static readonly string[] EveryNameListed =
         [".tmp.driveupload", ".~e-Temp-ab12cd.tmp", ".~lock.d.odt#", "ProtonDriveTemp", "a.tmp", "b.PART", "folder.tmp", "keep.txt", "protondrivebackup", "sub", "x.tmpx", "~$c.docx"];
 
@@ -68,24 +66,6 @@ public sealed class CoverageTests
         var after = await tree.ListAsync(parent);
         Assert.Equal(before.Select(child => (child.Id, child.Name)).Order(), after.Select(child => (child.Id, child.Name)).Order());
         Assert.Equal(kept.Id, Assert.Single(await tree.ListAsync(sub)).Id);
-        Assert.Empty(tree.Coverage.Gaps);
-    }
-
-    [Fact]
-    public async Task HardLinkedFileKeepsItsDirectoryUnchangedUntilTheLinkIsGone()
-    {
-        using var tree = new TestTree();
-        tree.Write("h/x.txt", "linked");
-        var directory = await tree.DirectoryInfoAsync("h");
-        Os.HardLink(tree.Full("h/x.txt"), tree.Full("h/y.txt"));
-
-        Assert.Equal(FileSystemErrorCode.LocalStorageError, await FailureOf(() => tree.ListAsync(directory)));
-        Assert.Equal(
-            BothLinkNames,
-            tree.Coverage.Gaps.Where(gap => gap.Kind == CoverageGapKind.HardLink).Select(gap => gap.RelativePath));
-
-        File.Delete(tree.Full("h/y.txt"));
-        Assert.Equal("x.txt", Assert.Single(await tree.ListAsync(directory)).Name);
         Assert.Empty(tree.Coverage.Gaps);
     }
 

@@ -9,8 +9,10 @@ namespace DriveLinux.Service.Tests;
 
 /// <summary>
 /// The serialised collection for tests that act on or measure the whole process: those that suspend every thread over
-/// and over, those that read what the whole managed heap retains, which any test running beside them would change, and
-/// those that send the process a signal, whose handler shares the process with every test running beside it.
+/// and over, those that read what the whole managed heap retains, which any test running beside them would change, those
+/// that send the process a signal, whose handler shares the process with every test running beside it, and those that
+/// start another program: until it becomes that program, the child holds every descriptor this process has open, which a
+/// lock or an unmount in a test beside it would meet as a file in use.
 /// </summary>
 [CollectionDefinition(nameof(ProcessWideCollections), DisableParallelization = true)]
 public sealed class ProcessWideCollections;

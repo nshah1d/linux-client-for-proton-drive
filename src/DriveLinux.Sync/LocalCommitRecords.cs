@@ -12,7 +12,7 @@ public sealed class LocalCommitRecords
 {
     /// <summary>A root's download commits the engine is not yet known to hold, read after every pass that settles.</summary>
     internal const string UnsettledSql = """
-        SELECT id, kind, parent_path, name, new_identity, previous_identity, previous_name, content_sha1, previous_size, previous_modified, previous_changed
+        SELECT id, kind, parent_path, name, new_identity, previous_identity, previous_name, content_sha1, previous_size, previous_modified, previous_changed, previous_sha1, parent_identity
         FROM local_commits WHERE settled = 0 AND root_id = $root ORDER BY id
         """;
 
@@ -50,8 +50,8 @@ public sealed class LocalCommitRecords
             _journal.FaultIfRequested();
             using var command = _journal.Connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO local_commits (root_id, kind, parent_path, name, new_identity, previous_identity, previous_name, content_sha1, recorded_at, previous_size, previous_modified)
-                VALUES ($root, $kind, $parent, $name, $new, $previous, $previousName, $sha1, $at, $previousSize, $previousModified) RETURNING id
+                INSERT INTO local_commits (root_id, kind, parent_path, name, new_identity, previous_identity, previous_name, content_sha1, recorded_at, previous_size, previous_modified, previous_sha1, parent_identity)
+                VALUES ($root, $kind, $parent, $name, $new, $previous, $previousName, $sha1, $at, $previousSize, $previousModified, $previousSha1, $parentIdentity) RETURNING id
                 """;
             command.Parameters.AddWithValue("$root", rootId);
             command.Parameters.AddWithValue("$kind", commit.Kind.ToString());
@@ -63,6 +63,8 @@ public sealed class LocalCommitRecords
             command.Parameters.AddWithValue("$sha1", commit.Sha1);
             command.Parameters.AddWithValue("$previousSize", (object?)commit.PreviousSize ?? DBNull.Value);
             command.Parameters.AddWithValue("$previousModified", (object?)commit.PreviousModified ?? DBNull.Value);
+            command.Parameters.AddWithValue("$previousSha1", (object?)commit.PreviousSha1 ?? DBNull.Value);
+            command.Parameters.AddWithValue("$parentIdentity", (object?)commit.ParentIdentity ?? DBNull.Value);
             command.Parameters.AddWithValue("$at", at.ToString("O", CultureInfo.InvariantCulture));
             return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
@@ -112,9 +114,6 @@ public sealed class LocalCommitRecords
         }
     }
 
-    /// <summary>Settles every open receipt of a root whose engine state was rebuilt, since the rebuild adopts what they describe.</summary>
-    public void SettleAll(int rootId) => _journal.Update("UPDATE local_commits SET settled = 1 WHERE root_id = $id AND settled = 0", rootId, null);
-
     /// <summary>Download commits not yet known to be held by the engine, oldest first.</summary>
     public IReadOnlyList<(long Receipt, LocalCommit Commit)> Unsettled(int rootId)
     {
@@ -137,7 +136,9 @@ public sealed class LocalCommitRecords
                     (byte[])reader[7],
                     reader.IsDBNull(8) ? null : reader.GetInt64(8),
                     reader.IsDBNull(9) ? null : reader.GetInt64(9),
-                    reader.IsDBNull(10) ? null : reader.GetInt64(10))));
+                    reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                    reader.IsDBNull(11) ? null : (byte[])reader[11],
+                    reader.IsDBNull(12) ? null : reader.GetInt64(12))));
             }
 
             return commits;

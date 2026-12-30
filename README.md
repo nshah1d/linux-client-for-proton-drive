@@ -26,7 +26,7 @@ The client keeps selected existing folders in continuous two-way sync with a per
 - Shows sync issues and items outside supported coverage instead of presenting them as successfully synchronised.
 - Provides per-folder pauses and exclusions, account-wide transfer limits and optional desktop autostart.
 
-Proton Docs and Sheets are empty local placeholders, not offline exports. Links, special files, hard-linked files and nested mounts are outside supported coverage. The service continues when the desktop app closes; tray availability depends on the desktop.
+Proton Docs and Sheets are empty local placeholders, not offline exports. Hard-linked files synchronise as ordinary files under each name, taking separate space on Proton Drive and restoring as separate files. Symbolic links, special files and nested mounts are outside supported coverage. The service continues when the desktop app closes; tray availability depends on the desktop.
 
 ---
 
@@ -50,19 +50,19 @@ Building from source needs amd64, Python 3.11 or later, `build-essential`, `git`
 
 ## Quick Start
 
-Download `proton-drive-linux_1.5.2_amd64.deb` from the project's [release page](https://github.com/nshah1d/linux-client-for-proton-drive/releases). Verify it with GitHub CLI before installation:
+Download `proton-drive-linux_1.6.0_amd64.deb` from the project's [release page](https://github.com/nshah1d/linux-client-for-proton-drive/releases). Verify it with GitHub CLI before installation:
 
 ```sh
-gh attestation verify proton-drive-linux_1.5.2_amd64.deb \
+gh attestation verify proton-drive-linux_1.6.0_amd64.deb \
   --repo nshah1d/linux-client-for-proton-drive \
   --signer-workflow nshah1d/linux-client-for-proton-drive/.github/workflows/release.yml \
-  --source-ref refs/tags/v1.5.2
+  --source-ref refs/tags/v1.6.0
 ```
 
 The release page also carries `attestation.sigstore.json`; add `--bundle attestation.sigstore.json` to verify against that downloaded bundle. After successful verification, run these commands from the directory containing the package:
 
 ```sh
-sudo apt install ./proton-drive-linux_1.5.2_amd64.deb
+sudo apt install ./proton-drive-linux_1.6.0_amd64.deb
 drive-linux sign-in
 drive-linux app
 ```

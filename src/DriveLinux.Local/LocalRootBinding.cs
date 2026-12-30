@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using DriveLinux.Local.Native;
 using Microsoft.Win32.SafeHandles;
 
@@ -136,5 +139,30 @@ public static class LocalIdentity
         }
 
         return (long)(((ulong)generation << 32) | inode);
+    }
+
+    /// <summary>
+    /// The identity of one name of a file that has several: the first eight bytes of a SHA-256 over the directory's
+    /// identity, the file's own and the name. The engine holds one path for each identity, so names that shared the file's
+    /// own would read to it as one file moving between them.
+    /// </summary>
+    /// <remarks>
+    /// It is worked out wherever it is needed and stored nowhere, so links cost no memory and no table to keep true. It
+    /// rests on those three alone, so it stays the same whatever happens to the file's other names; whether the engine is
+    /// given it or the file's own is decided by <see cref="ConfinedRoot.IdentityAt"/>. Two identities meeting by chance is
+    /// as unlikely as guessing a 64-bit value.
+    /// </remarks>
+    /// <param name="directoryId">The identity of the directory holding the name.</param>
+    /// <param name="name">The name, which a directory entry holds in at most <see cref="ConfinedRoot.MaxNameBytes"/> bytes.</param>
+    /// <param name="objectId">The file's own identity, from <see cref="Compose"/>.</param>
+    public static long OfName(long directoryId, string name, long objectId)
+    {
+        Span<byte> input = stackalloc byte[(2 * sizeof(long)) + ConfinedRoot.MaxNameBytes];
+        BinaryPrimitives.WriteInt64LittleEndian(input, directoryId);
+        BinaryPrimitives.WriteInt64LittleEndian(input[sizeof(long)..], objectId);
+        var length = (2 * sizeof(long)) + Encoding.UTF8.GetBytes(name, input[(2 * sizeof(long))..]);
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(input[..length], digest);
+        return BinaryPrimitives.ReadInt64LittleEndian(digest);
     }
 }

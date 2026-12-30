@@ -192,7 +192,7 @@ public sealed partial class SyncDriver
         foreach (var file in files)
         {
             var digest = Convert.ToHexStringLower(file.Sha1.Span);
-            var proof = _journal.Retirements.Find(runtime.Root.Id, file.Id);
+            var proof = _journal.Retirements.Find(runtime.Root.Id, file.ObjectId);
             if (proof is not { } retired || retired.LocalSha1 != digest)
             {
                 throw new RecoveryActionException("not_proved", $"Couldn't confirm a matching copy of {file.RelativePath} in Proton Drive. The kept file won't be removed");
@@ -206,13 +206,25 @@ public sealed partial class SyncDriver
         }
 
         var (removed, stopped) = runtime.Local.Recoveries.Reclaim(entryId, original, files);
-        _journal.Retirements.Forget(runtime.Root.Id, removed);
+        _journal.Retirements.Forget(runtime.Root.Id, WithNoNameLeft(files, removed));
         if (stopped is not null)
         {
             throw new RecoveryActionException(stopped.Code, $"{stopped.Message}; {removed.Count} of {files.Count} kept files were removed before this stopped");
         }
 
         return $"Freed space for {original}: {(files.Count == 1 ? "1 file had a matching copy" : $"{files.Count} files had matching copies")} in Proton Drive Trash";
+    }
+
+    /// <summary>
+    /// Of the files whose names were removed from a kept entry, those left with no name at all. One with a name in another
+    /// kept entry still needs the proof of its copy in Proton's Trash for that entry.
+    /// </summary>
+    /// <param name="files">The entry's files as they stood before the removal, one for each name.</param>
+    /// <param name="removed">The identity of the file behind each name removed.</param>
+    private static IEnumerable<long> WithNoNameLeft(IReadOnlyList<LocalFileState> files, IEnumerable<long> removed)
+    {
+        var names = files.DistinctBy(file => file.ObjectId).ToDictionary(file => file.ObjectId, file => file.LinkCount);
+        return removed.CountBy(identity => identity).Where(file => file.Value >= names[file.Key]).Select(file => file.Key);
     }
 
     /// <summary>

@@ -665,7 +665,7 @@ public sealed class RecoveryArea
 
     /// <summary>
     /// Walks one directory entry with an explicit stack of handles, at most <see cref="MaxWalkDepth"/> deep, handing each
-    /// regular file to <paramref name="onFile"/> and stopping at the first answer it gives, or at a link or special file.
+    /// regular file to <paramref name="onFile"/> and stopping at the first answer it gives, or at a symbolic link or special file.
     /// With <paramref name="remove"/>, each directory is removed once walked, which fails if anything is left in it.
     /// </summary>
     private static RecoveryActionException? Walk(SafeFileHandle parent, byte[] name, bool remove, Func<SafeFileHandle, byte[], RecoveryActionException?> onFile)
@@ -678,7 +678,7 @@ public sealed class RecoveryArea
 
         if (!stat.IsDirectory)
         {
-            return new RecoveryActionException("not_proved", "This kept copy contains a link or special file that Proton Drive can't store. A matching copy couldn't be confirmed");
+            return new RecoveryActionException("not_proved", "This kept copy contains a symbolic link or special file that Proton Drive can't store. A matching copy couldn't be confirmed");
         }
 
         var stack = new Stack<(SafeFileHandle Directory, Queue<byte[]> Children, SafeFileHandle Parent, byte[] Name)>();
@@ -736,7 +736,7 @@ public sealed class RecoveryArea
                 }
                 else
                 {
-                    return new RecoveryActionException("not_proved", "This kept copy contains a link or special file that Proton Drive can't store. A matching copy couldn't be confirmed");
+                    return new RecoveryActionException("not_proved", "This kept copy contains a symbolic link or special file that Proton Drive can't store. A matching copy couldn't be confirmed");
                 }
             }
 

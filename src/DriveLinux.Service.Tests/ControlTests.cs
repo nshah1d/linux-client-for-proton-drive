@@ -15,6 +15,7 @@ namespace DriveLinux.Service.Tests;
 /// returns and leaves unchanged, how a caller tells an unreachable service from an unknown outcome, that one state
 /// directory has one service, and that no secret leaves in a response.
 /// </summary>
+[Collection(nameof(ProcessWideCollections))]
 public sealed class ControlTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;

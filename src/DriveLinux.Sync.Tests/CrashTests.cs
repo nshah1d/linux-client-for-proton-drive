@@ -187,6 +187,153 @@ public sealed class CrashTests
         Assert.DoesNotContain(world.RemoteEffects(root), effect => effect.Operation is "create-file" or "write-revision");
     }
 
+    /// <summary>
+    /// The engine holds a file with two names under the identity of each name, and a start finds by it that the engine still
+    /// expects the file a web revision had replaced at one of them.
+    /// </summary>
+    [Fact]
+    public async Task ARevisionOfALinkedFileCrashedBeforeItIsRecordedArrivesOnce()
+    {
+        await using var world = new DriverWorld();
+        Directory.CreateDirectory(world.RootPath("r"));
+        world.Write("r", "a.txt", Content("a", 1));
+        DriveLinux.Testing.Os.HardLink(Path.Combine(world.RootPath("r"), "a.txt"), Path.Combine(world.RootPath("r"), "b.txt"));
+        var root = await SyncedAsync(world);
+
+        world.WebEdit(root, "a.txt", Content("web a", 2));
+        await CrashAtAsync(world, "local:create-revision:after:a.txt");
+        await world.RestartAfterCrashAsync();
+        await SettleAsync(world);
+
+        AssertSettled(world, root);
+        Assert.Equal(["a.txt", "b.txt"], Directory.GetFiles(world.RootPath("r")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(Content("web a", 2), await File.ReadAllBytesAsync(Path.Combine(world.RootPath("r"), "a.txt"), Cancel));
+        Assert.Equal(Content("a", 1), await File.ReadAllBytesAsync(Path.Combine(world.RootPath("r"), "b.txt"), Cancel));
+        Assert.DoesNotContain(world.RemoteEffects(root), effect => effect.Operation is "create-file" or "write-revision");
+    }
+
+    /// <summary>
+    /// A crash before the engine recorded a web revision, with the file saved over before the next start, leaves nothing to
+    /// roll back. What a process wrote to the replaced file meanwhile still comes back as a conflict copy.
+    /// </summary>
+    [Fact]
+    public async Task ALateWriteOutlivesACrashAndASaveOverTheNewVersion()
+    {
+        await using var world = new DriverWorld();
+        var root = await SyncedAsync(world, ("v.txt", Content("v", 1)));
+        var path = Path.Combine(world.RootPath("r"), "v.txt");
+        var saved = Content("saved", 3);
+
+        using (var handle = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            world.WebEdit(root, "v.txt", Content("v", 2, 2500));
+            await CrashAtAsync(world, "local:create-revision:after:v.txt");
+            RandomAccess.Write(handle, "unique local edit"u8, fileOffset: 0);
+        }
+
+        File.WriteAllBytes(path + ".new", saved);
+        File.Move(path + ".new", path, overwrite: true);
+        await world.RestartAfterCrashAsync();
+        await SettleAsync(world);
+        await world.PassAsync();
+        await SettleAsync(world);
+
+        Assert.Empty(Directory.GetFiles(world.RootPath("r"), ".~*"));
+        Assert.Single(Directory.GetFiles(world.RootPath("r")), file => File.ReadAllBytes(file).AsSpan().StartsWith("unique local edit"u8));
+        Assert.Single(Directory.GetFiles(world.RootPath("r")), file => File.ReadAllBytes(file).AsSpan().SequenceEqual(saved));
+        Assert.Equal(world.LocalSnapshot("r"), world.RemoteTree(root).Snapshot());
+    }
+
+    /// <summary>
+    /// A program that opens the new version after a crash and before the next start holds a file the start undoes. Its save
+    /// is kept beside the version the engine then downloads again.
+    /// </summary>
+    [Fact]
+    public async Task ASaveIntoANewVersionOpenedBeforeTheNextStartIsKept()
+    {
+        await using var world = new DriverWorld();
+        var root = await SyncedAsync(world, ("v.txt", Content("v", 1)));
+        var path = Path.Combine(world.RootPath("r"), "v.txt");
+        world.WebEdit(root, "v.txt", Content("v", 2, 2500));
+        await CrashAtAsync(world, "local:create-revision:after:v.txt");
+
+        using (var handle = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            await world.RestartAfterCrashAsync();
+            await SettleAsync(world);
+            RandomAccess.Write(handle, "unique local edit"u8, fileOffset: 0);
+        }
+
+        await world.PassAsync();
+        await world.PassAsync();
+        await SettleAsync(world);
+
+        Assert.Equal(Content("v", 2, 2500), await File.ReadAllBytesAsync(path, Cancel));
+        Assert.Single(Directory.GetFiles(world.RootPath("r")), file => File.ReadAllBytes(file).AsSpan().StartsWith("unique local edit"u8));
+        Assert.Empty(Directory.GetFiles(world.RootPath("r"), ".~*"));
+        Assert.Empty(world.Driver!.Journal.LocalCommits.Unsettled(root.Id));
+        Assert.Equal(world.LocalSnapshot("r"), world.RemoteTree(root).Snapshot());
+    }
+
+    /// <summary>
+    /// A rebuilt engine state stopped before its adoption came to a file a download had replaced knows neither the file at
+    /// the path nor the one it replaced. The next start leaves the path as it is, where a rollback would bring the old
+    /// version back beside the new one.
+    /// </summary>
+    [Fact]
+    public async Task ARebuildStoppedBeforeItAdoptsAReplacedFileKeepsTheNewVersionAlone()
+    {
+        await using var world = new DriverWorld();
+        var root = await SyncedAsync(world, ("v.txt", Content("v", 1)));
+        var path = Path.Combine(world.RootPath("r"), "v.txt");
+        using (File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            world.WebEdit(root, "v.txt", Content("v", 2, 2500));
+            await world.PassAsync();
+            Assert.Single(world.Driver!.Journal.LocalCommits.Unsettled(root.Id));
+            await world.StopDriverAsync();
+        }
+
+        IntegrityTests.Damage(Path.Combine(world.StateDirectory, "roots", root.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), "LocalAdapter.sqlite"));
+        await world.StartFromStateAsync(world.StateDirectory);
+        await CrashAtAsync(world, "local:create-file:before:v.txt");
+        await world.RestartAfterCrashAsync();
+        await SettleAsync(world);
+
+        AssertSettled(world, root);
+        Assert.Equal(["v.txt"], Directory.GetFiles(world.RootPath("r")).Select(Path.GetFileName));
+        Assert.Equal(Content("v", 2, 2500), await File.ReadAllBytesAsync(path, Cancel));
+        Assert.Empty(world.Driver!.Journal.LocalCommits.Unsettled(root.Id));
+    }
+
+    /// <summary>
+    /// A rebuilt engine that has met a replaced file at the name of its conflict copy, and not yet the new version at the
+    /// path, holds the replaced file without expecting it back there. A start then leaves both under the names they have.
+    /// </summary>
+    [Fact]
+    public async Task ARebuildStoppedBesideAConflictCopyLeavesBothVersionsTheirNames()
+    {
+        await using var world = new DriverWorld();
+        var root = await SyncedAsync(world, ("v.txt", Content("v", 1)), ("keep.txt", Content("keep", 1)));
+        world.Write("r", "v.txt", Content("local", 3, 1800));
+        world.WebEdit(root, "v.txt", Content("v", 2, 2500));
+        await CrashAtAsync(world, "local:create-revision:after:v.txt");
+        IntegrityTests.Damage(Path.Combine(world.CrashedState!, "roots", root.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), "LocalAdapter.sqlite"));
+        await world.RestartAfterCrashAsync();
+        await CrashAtAsync(world, "local:create-file:before:v.txt");
+        await world.RestartAfterCrashAsync();
+        await SettleAsync(world);
+        await world.PassAsync();
+        await SettleAsync(world);
+
+        var top = world.RootPath("r");
+        Assert.Equal(Content("v", 2, 2500), await File.ReadAllBytesAsync(Path.Combine(top, "v.txt"), Cancel));
+        Assert.Equal(Content("local", 3, 1800), await File.ReadAllBytesAsync(Assert.Single(Directory.GetFiles(top, "*Edit conflict*")), Cancel));
+        Assert.Equal(3, Directory.GetFiles(top).Length);
+        Assert.Empty(world.Driver!.Journal.LocalCommits.Unsettled(root.Id));
+        Assert.Equal(world.LocalSnapshot("r"), world.RemoteTree(root).Snapshot());
+    }
+
     [Theory]
     [InlineData("local:delete:before:x.txt")]
     [InlineData("local:delete:after:x.txt")]

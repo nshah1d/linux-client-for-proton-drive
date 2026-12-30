@@ -132,8 +132,8 @@ public sealed class RecoveryActions
     }
 
     /// <summary>
-    /// Every regular file an entry holds, with the identity it had in the root, since a move into the area keeps it, its
-    /// size and its SHA-1, read through the verified root.
+    /// Every regular file an entry holds, with its own identity, which a move into the area keeps, its size and its SHA-1,
+    /// read through the verified root. A file kept under two names is listed at each.
     /// </summary>
     public IReadOnlyList<LocalFileState> Files(string entryId) => _root.DescribeFiles(Entry(entryId).ObjectPath);
 
@@ -155,7 +155,7 @@ public sealed class RecoveryActions
         }
 
         using var root = _root.OpenRoot();
-        return RecoveryArea.Reclaim(root.Handle, entry.Id, Path.GetFileName(entry.ObjectPath), proved.ToDictionary(file => file.Id));
+        return RecoveryArea.Reclaim(root.Handle, entry.Id, Path.GetFileName(entry.ObjectPath), proved.DistinctBy(file => file.ObjectId).ToDictionary(file => file.ObjectId));
     }
 
     /// <summary>

@@ -8,9 +8,6 @@ public enum CoverageGapKind
     /// <summary>A directory holds the mount point of another file system.</summary>
     MountBoundary,
 
-    /// <summary>A directory holds a file with more than one name, which would give two paths one identity.</summary>
-    HardLink,
-
     /// <summary>A directory or one of its entries cannot be read.</summary>
     Unreadable,
 

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using DriveLinux.Local.Native;
 using Proton.Drive.Sdk.Sync.Shared.FileSystem;
 using Xunit;
 
@@ -54,6 +55,21 @@ internal sealed class TestTree : IDisposable
         File.WriteAllText(Full(relativePath), content);
     }
 
+    /// <summary>
+    /// Returns once the file system stamps a change later than the last one made to a file, which a file beside the root
+    /// shows by being written until it does.
+    /// </summary>
+    public async Task PastLastChangeAsync(string path)
+    {
+        var last = ChangedAt(path);
+        var clock = Path.Combine(Container, "clock");
+        do
+        {
+            await File.WriteAllTextAsync(clock, "tick", Cancel);
+        }
+        while (ChangedAt(clock) <= last);
+    }
+
     public Task<NodeInfo<long>> FileInfoAsync(string relativePath) => Client.GetInfoAsync(FileAt(relativePath), Cancel);
 
     public Task<NodeInfo<long>> DirectoryInfoAsync(string relativePath) => Client.GetInfoAsync(DirectoryAt(relativePath), Cancel);
@@ -86,6 +102,12 @@ internal sealed class TestTree : IDisposable
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
         hash.AppendData(content);
         return hash.GetHashAndReset();
+    }
+
+    private static DateTime ChangedAt(string path)
+    {
+        using var handle = File.OpenHandle(path);
+        return Linux.Stat(handle).ChangedUtc;
     }
 
     public void Dispose()

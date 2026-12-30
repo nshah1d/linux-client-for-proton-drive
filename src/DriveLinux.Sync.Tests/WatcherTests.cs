@@ -1,4 +1,4 @@
-using DriveLinux.Testing;
+using DriveLinux.Local.Native;
 using Xunit;
 using static DriveLinux.Sync.Tests.World;
 
@@ -88,17 +88,18 @@ public sealed class WatcherTests
     }
 
     /// <summary>
-    /// A folder created in the same moment as a hard link elsewhere, which only a listing can represent, reaches the remote
-    /// whole, a file named after a folder beside it included, and so does a file written in it later.
+    /// A folder created in the same moment as a file elsewhere that cannot be opened, which only a listing can represent,
+    /// reaches the remote whole, a file named after a folder beside it included, and so does a file written in it later.
     /// </summary>
     [Fact]
-    public async Task AFolderCreatedBesideAHardLinkReachesTheRemoteWhole()
+    public async Task AFolderCreatedBesideAFileThatCannotBeOpenedReachesTheRemoteWhole()
     {
         await using var world = await StartedAsync();
         world.WriteLocal("h/f.txt", Content("f", 1));
         await world.SyncAsync();
 
-        Os.HardLink(world.Full("h/f.txt"), world.Full("h/link.txt"));
+        world.Local.RefusedOpen = path => path == "h/locked.txt" ? Linux.EACCES : null;
+        world.WriteLocal("h/locked.txt", Content("locked", 1));
         world.WriteLocal("new/slice/part.mjs", Content("part", 1));
         world.WriteLocal("new/slice.mjs", Content("slice", 1));
         await world.SyncAsync();
@@ -136,12 +137,37 @@ public sealed class WatcherTests
     }
 
     /// <summary>
-    /// A file deleted in the same moment as a hard link is made in the folder above its own, and written again while the
-    /// link still refuses that folder's listing, is one edited file to the remote once the link is gone: its node stays and
-    /// nothing is trashed.
+    /// Files moved into a folder created in the same moment, as when a collection is sorted into folders, are moved on the
+    /// remote and none of their content is sent again, by the pass that finds them or by a whole read after it.
     /// </summary>
     [Fact]
-    public async Task AFileWrittenAgainBeneathAFolderWithAHardLinkKeepsItsNode()
+    public async Task FilesMovedIntoANewFolderAreMovedAndNotSentAgain()
+    {
+        await using var world = await StartedAsync();
+        world.WriteLocal("a.jpg", Content("a", 1));
+        world.WriteLocal("b.jpg", Content("b", 1));
+        File.SetLastWriteTimeUtc(world.Full("b.jpg"), Pinned);
+        await world.SyncAsync();
+        world.RemoteEffects();
+
+        Directory.CreateDirectory(world.Full("2026/01"));
+        File.Move(world.Full("a.jpg"), world.Full("2026/01/a.jpg"));
+        File.Move(world.Full("b.jpg"), world.Full("2026/01/b.jpg"));
+        await world.SyncAsync();
+        world.LocalEvents.RequestRescan();
+        await world.SyncAsync();
+
+        world.AssertConverged();
+        Assert.DoesNotContain(world.RemoteEffects(), effect => effect.Operation is "create-file" or "write-revision" or "trash");
+    }
+
+    /// <summary>
+    /// A file deleted in the same moment as one that cannot be opened is made in the folder above its own, and written again
+    /// while that one still refuses the folder's listing, is one edited file to the remote once the other is gone: its node
+    /// stays and nothing is trashed.
+    /// </summary>
+    [Fact]
+    public async Task AFileWrittenAgainBeneathAFolderThatCannotBeListedKeepsItsNode()
     {
         await using var world = await StartedAsync();
         world.WriteLocal("h/f.txt", Content("f", 1));
@@ -150,12 +176,13 @@ public sealed class WatcherTests
         var node = world.RemoteNode("h/d/x.txt")!.Id;
         world.RemoteEffects();
 
+        world.Local.RefusedOpen = path => path == "h/locked.txt" ? Linux.EACCES : null;
         File.Delete(world.Full("h/d/x.txt"));
-        Os.HardLink(world.Full("h/f.txt"), world.Full("h/link.txt"));
+        world.WriteLocal("h/locked.txt", Content("locked", 1));
         await world.SyncAsync();
         world.WriteLocal("h/d/x.txt", Content("x", 2));
         await world.SyncAsync();
-        File.Delete(world.Full("h/link.txt"));
+        File.Delete(world.Full("h/locked.txt"));
         await world.SyncAsync();
 
         world.AssertConverged();

@@ -197,38 +197,9 @@ public sealed class RecoveryAreaTests
         File.Delete(tree.Full($"{entry.ObjectPath}/link"));
         var (removed, stopped) = tree.Client.Recoveries.Reclaim(entry.Id, "d", reproved);
         Assert.Null(stopped);
-        Assert.Equal([reproved.Single().Id], removed);
+        Assert.Equal([reproved.Single().ObjectId], removed);
         Assert.Empty(tree.Client.Recoveries.Entries());
         Assert.Empty(Directory.GetFileSystemEntries(tree.Full($"{RecoveryArea.FolderName}/Recovery")));
-    }
-
-    /// <summary>
-    /// Another process opening a file under a write lease breaks the lease: the open waits until the lease is released,
-    /// the break is announced with a signal that is ignored, so this process carries on, and a broken lease reads as not
-    /// held, so a reclaim checking it would stop.
-    /// </summary>
-    [Fact]
-    public async Task ALeaseBreakLeavesTheProcessRunningAndReadsAsNotHeld()
-    {
-        using var tree = new TestTree();
-        tree.Write("leased.txt", "kept");
-        using var file = File.OpenHandle(tree.Full("leased.txt"), FileMode.Open, FileAccess.Read);
-        Assert.True(Native.Linux.TryWriteLease(file));
-        Assert.True(Native.Linux.HoldsWriteLease(file));
-
-        using var reader = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/cat", tree.Full("leased.txt")) { RedirectStandardOutput = true })!;
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (Native.Linux.HoldsWriteLease(file) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(20, Cancel);
-        }
-
-        Assert.False(Native.Linux.HoldsWriteLease(file));
-        Assert.False(reader.HasExited);
-        Native.Linux.ReleaseLease(file);
-        Assert.Equal("kept", await reader.StandardOutput.ReadToEndAsync(Cancel));
-        await reader.WaitForExitAsync(Cancel);
-        Assert.Equal(0, reader.ExitCode);
     }
 
     /// <summary>
@@ -300,5 +271,39 @@ public sealed class RecoveryAreaTests
         File.WriteAllText(Path.Combine(entry, "a.txt"), "victim");
         File.WriteAllText(Path.Combine(entry, "manifest.json"), """{"OriginalPath":"a.txt","Identity":1,"IsDirectory":false,"Size":6,"LastWriteTimeUtc":"2026-01-01T00:00:00Z","RecoveredAtUtc":"2026-01-01T00:00:00Z","Reason":0}""");
         return outside;
+    }
+}
+
+/// <summary>A write lease broken by another program, which the test starts.</summary>
+[Collection(nameof(ProcessLimits))]
+public sealed class LeaseBreakTests
+{
+    /// <summary>
+    /// Another process opening a file under a write lease breaks the lease: the open waits until the lease is released,
+    /// the break is announced with a signal that is ignored, so this process carries on, and a broken lease reads as not
+    /// held, so a reclaim checking it would stop.
+    /// </summary>
+    [Fact]
+    public async Task ALeaseBreakLeavesTheProcessRunningAndReadsAsNotHeld()
+    {
+        using var tree = new TestTree();
+        tree.Write("leased.txt", "kept");
+        using var file = File.OpenHandle(tree.Full("leased.txt"), FileMode.Open, FileAccess.Read);
+        Assert.True(Native.Linux.TryWriteLease(file));
+        Assert.True(Native.Linux.HoldsWriteLease(file));
+
+        using var reader = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/cat", tree.Full("leased.txt")) { RedirectStandardOutput = true })!;
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Native.Linux.HoldsWriteLease(file) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20, Cancel);
+        }
+
+        Assert.False(Native.Linux.HoldsWriteLease(file));
+        Assert.False(reader.HasExited);
+        Native.Linux.ReleaseLease(file);
+        Assert.Equal("kept", await reader.StandardOutput.ReadToEndAsync(Cancel));
+        await reader.WaitForExitAsync(Cancel);
+        Assert.Equal(0, reader.ExitCode);
     }
 }

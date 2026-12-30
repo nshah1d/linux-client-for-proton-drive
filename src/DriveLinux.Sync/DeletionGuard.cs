@@ -120,13 +120,16 @@ public sealed class DeletionGuard : IEventLogClient<string>, ICancellableEventSo
             var nodesCopy = isDirectory ? null : localIdentityOfRemote(nodeId);
             foreach (var file in _local.DescribeFiles(path))
             {
-                if (remoteIdentityOfLocal(file.Id) is { } remoteId)
+                // Which of its two identities the engine holds a file under depends on how many names the file had when it was
+                // last described, which may be more or fewer than it has now. The pairing is kept under the file's own,
+                // which neither a link nor a rename made before the pairing is used can change.
+                if ((remoteIdentityOfLocal(file.NameId) ?? remoteIdentityOfLocal(file.ObjectId)) is { } remoteId)
                 {
-                    pairs[file.Id] = remoteId;
+                    pairs[file.ObjectId] = remoteId;
                 }
-                else if (nodesCopy is { } copy && copy != file.Id)
+                else if (nodesCopy is { } copy && copy != file.ObjectId)
                 {
-                    pairs[file.Id] = nodeId;
+                    pairs[file.ObjectId] = nodeId;
                 }
             }
 
@@ -337,14 +340,14 @@ public sealed class DeletionGuard : IEventLogClient<string>, ICancellableEventSo
                     return false;
                 }
 
-                copyOf = file => pairs.TryGetValue(file.Id, out var remoteId) && held.TryGetValue(remoteId, out var node) && !node.IsDirectory ? node : null;
+                copyOf = file => pairs.TryGetValue(file.ObjectId, out var remoteId) && held.TryGetValue(remoteId, out var node) && !node.IsDirectory ? node : null;
                 reached = _ => true;
             }
             else
             {
                 // Only the deleted node's own local copy is reached: the engine removes nothing else for this deletion.
                 copyOf = _ => lookup.Node;
-                reached = file => pairs.TryGetValue(file.Id, out var remoteId) && remoteId == entry.Id;
+                reached = file => pairs.TryGetValue(file.ObjectId, out var remoteId) && remoteId == entry.Id;
             }
 
             foreach (var file in localFiles.Where(reached))
@@ -355,7 +358,7 @@ public sealed class DeletionGuard : IEventLogClient<string>, ICancellableEventSo
                 {
                     // The copy Proton holds is what lets the file's recovery entry be reclaimed once the engine retires it.
                     var digest = Convert.ToHexStringLower(file.Sha1.Span);
-                    _journal.Retirements.Record(_rootId, file.Id, digest, remote!.Id, digest, _time.GetUtcNow());
+                    _journal.Retirements.Record(_rootId, file.ObjectId, digest, remote!.Id, digest, _time.GetUtcNow());
                     continue;
                 }
 
@@ -383,7 +386,7 @@ public sealed class DeletionGuard : IEventLogClient<string>, ICancellableEventSo
                         file.RelativePath,
                         recoveryPath,
                         remote?.Id ?? entry.Id!,
-                        file.Id,
+                        file.ObjectId,
                         Convert.ToHexStringLower(file.Sha1.Span),
                         remote?.ClaimedSha1 is { } claimedSha1 ? Convert.ToHexStringLower(claimedSha1.Span) : null,
                         [ConflictActions.Restore, ConflictActions.Export, ConflictActions.Discard]);

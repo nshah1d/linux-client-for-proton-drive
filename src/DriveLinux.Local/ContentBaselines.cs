@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using DriveLinux.Local.Native;
 using Microsoft.Win32.SafeHandles;
@@ -13,7 +14,7 @@ namespace DriveLinux.Local;
 /// <remarks>Times are nanoseconds since the Unix epoch.</remarks>
 public sealed record ContentBaseline(long Size, long ModifiedNanoseconds, long ChangedNanoseconds, byte[]? Sha1, long Stamp);
 
-/// <summary>Durable storage for content baselines, keyed by local identity.</summary>
+/// <summary>Durable storage for content baselines, keyed by a file's own identity, which every name of it shares.</summary>
 /// <remarks>
 /// Losing a baseline, or a write to one, only ever makes a file look changed, so a store may buffer writes; it must never
 /// return a baseline the client did not give it.
@@ -52,6 +53,19 @@ public sealed class InMemoryContentBaselines : IContentBaselines
 /// the size, the modification time and the stamp: any of the three moving reads as a content change.
 /// </para>
 /// <para>
+/// Content met at a size and modification time the baseline does not hold starts its stamp at how far the status change
+/// time lies past the modification time, in nanoseconds. An ordinary write moves both together, which gives zero. A
+/// modification time set by a program gives the distance, which is greater for every later moment, while a stamp advances
+/// by one for each change. So a file put in place of another with its size and modification time, as unpacking a newer
+/// archive with fixed times does, starts past the stamp of the one it replaced and never carries the identifier the
+/// engine holds for it.
+/// </para>
+/// <para>
+/// A file with several names has one baseline. A change made through one name is found at each of the others when that
+/// name is next described. A file whose status change time moved is read when the first of its names is described, and
+/// not again for the others while it stays as it was read.
+/// </para>
+/// <para>
 /// No process can set the status change time back, and it moves on a rename or a permission change as well as on a
 /// write. A file whose status change time moved while its size and modification time did not is read and its SHA-1
 /// compared with the baseline's; only a different digest, or no recorded digest, advances the stamp. It is read every
@@ -71,12 +85,13 @@ public sealed class InMemoryContentBaselines : IContentBaselines
 /// past its stamp: every later write then reads differently from it. Two stores take neither step. <see cref="Record"/>
 /// stores the status read just after the bytes were written or compared, and no read follows it, so waiting would not
 /// make a write inside that tick visible. <see cref="Advance"/> stores a status whose pages may still be dirty, but it
-/// moves the stamp, so the identifier differs from any the engine holds and the engine reads the file again, through an
-/// upload read that waits and writes back first.
+/// moves the identifier away from any the engine holds, so the engine reads the file again, through an upload read that
+/// waits and writes back first.
 /// </para>
 /// <para>
-/// Nothing is held in memory per file beyond what the store holds, so the tracker's state follows the live files and a
-/// deletion that forgets a baseline releases everything known about the file.
+/// Nothing is held in memory per file beyond what the store holds. A deletion that forgets a baseline releases everything
+/// known about the file, and one that cannot be told from a move leaves the baseline in the store, where it costs a row
+/// and never stands for another file. So does the deletion of a name whose file was last described with others.
 /// </para>
 /// </remarks>
 internal sealed class ContentTracker(IContentBaselines store)
@@ -87,7 +102,7 @@ internal sealed class ContentTracker(IContentBaselines store)
     internal Action<StatxBuffer> WaitPastStamp { get; set; } = Linux.WaitPastStamp;
 
     /// <summary>The revision identifier for a file's current state, establishing or checking its baseline.</summary>
-    /// <param name="identity">The file's local identity, which its baseline is kept under.</param>
+    /// <param name="identity">The file's own identity, which its baseline is kept under.</param>
     /// <param name="stat">The file's status as just read through <paramref name="handle"/>.</param>
     /// <param name="handle">
     /// An open handle on the same file, whose dirty pages are written back before any status is stored, and whose content
@@ -98,30 +113,30 @@ internal sealed class ContentTracker(IContentBaselines store)
         var size = (long)stat.Size;
         var modified = Nanoseconds(stat.ModifiedSeconds, stat.ModifiedNanoseconds);
         var changed = Nanoseconds(stat.ChangedSeconds, stat.ChangedNanoseconds);
+        var first = changed - modified;
         var baseline = Store.Find(identity);
-
-        if (baseline is null)
+        if (baseline is { Sha1: null } && baseline.Stamp < first && stat.CreatedUtc > stat.ModifiedUtc)
         {
-            Settle(stat, handle);
-            Store.Put(identity, new ContentBaseline(size, modified, changed, Sha1: null, Stamp: 0));
-            return Compose(size, modified, 0);
+            // A file born after its own modification time took that time from another. With no digest, and a stamp lower
+            // than such a file starts at, as a store from before 1.6 holds, nothing tells it from the file it may have
+            // replaced, so it is met anew.
+            baseline = null;
         }
 
-        if (baseline.ChangedNanoseconds == changed)
+        if (baseline?.ChangedNanoseconds == changed)
         {
-            return Compose(size, modified, baseline.Stamp);
-        }
-
-        if (baseline.Size != size || baseline.ModifiedNanoseconds != modified)
-        {
-            // The size or modification time already carries the change into the identifier; the old digest no longer
-            // describes the content.
-            Settle(stat, handle);
-            Store.Put(identity, new ContentBaseline(size, modified, changed, Sha1: null, baseline.Stamp));
             return Compose(size, modified, baseline.Stamp);
         }
 
         Settle(stat, handle);
+        if (!Describes(baseline, size, modified))
+        {
+            // The size, the modification time or the starting stamp carries a change into the identifier, and no digest
+            // describes the content yet.
+            Store.Put(identity, new ContentBaseline(size, modified, changed, Sha1: null, first));
+            return Compose(size, modified, first);
+        }
+
         var digest = DriveLinux.Local.Sha1.Of(handle).ToArray();
         if (Linux.Stat(handle).Version != stat.Version)
         {
@@ -135,16 +150,22 @@ internal sealed class ContentTracker(IContentBaselines store)
     }
 
     /// <summary>The revision identifier for a file's current state from its baseline alone, without reading anything.</summary>
-    public string Current(long identity, StatxBuffer stat) =>
-        Compose((long)stat.Size, Nanoseconds(stat.ModifiedSeconds, stat.ModifiedNanoseconds), Store.Find(identity)?.Stamp ?? 0);
+    public string Current(long identity, StatxBuffer stat)
+    {
+        var size = (long)stat.Size;
+        var modified = Nanoseconds(stat.ModifiedSeconds, stat.ModifiedNanoseconds);
+        return Compose(size, modified, StampOf(Store.Find(identity), size, modified, Nanoseconds(stat.ChangedSeconds, stat.ChangedNanoseconds)));
+    }
 
     /// <summary>Records that a file may have been written, whatever its size and modification time now say.</summary>
     public string Advance(long identity, StatxBuffer stat)
     {
         var size = (long)stat.Size;
         var modified = Nanoseconds(stat.ModifiedSeconds, stat.ModifiedNanoseconds);
-        var stamp = (Store.Find(identity)?.Stamp ?? 0) + 1;
-        Store.Put(identity, new ContentBaseline(size, modified, Nanoseconds(stat.ChangedSeconds, stat.ChangedNanoseconds), Sha1: null, stamp));
+        var changed = Nanoseconds(stat.ChangedSeconds, stat.ChangedNanoseconds);
+        var baseline = Store.Find(identity);
+        var stamp = Describes(baseline, size, modified) ? baseline.Stamp + 1 : changed - modified;
+        Store.Put(identity, new ContentBaseline(size, modified, changed, Sha1: null, stamp));
         return Compose(size, modified, stamp);
     }
 
@@ -159,13 +180,19 @@ internal sealed class ContentTracker(IContentBaselines store)
             return;
         }
 
-        Store.Put(identity, new ContentBaseline(
-            (long)after.Size,
-            Nanoseconds(after.ModifiedSeconds, after.ModifiedNanoseconds),
-            Nanoseconds(after.ChangedSeconds, after.ChangedNanoseconds),
-            sha1.ToArray(),
-            Store.Find(identity)?.Stamp ?? 0));
+        var size = (long)after.Size;
+        var modified = Nanoseconds(after.ModifiedSeconds, after.ModifiedNanoseconds);
+        var changed = Nanoseconds(after.ChangedSeconds, after.ChangedNanoseconds);
+        Store.Put(identity, new ContentBaseline(size, modified, changed, sha1.ToArray(), StampOf(Store.Find(identity), size, modified, changed)));
     }
+
+    /// <summary>Whether a baseline is of this size and modification time.</summary>
+    private static bool Describes([NotNullWhen(true)] ContentBaseline? baseline, long size, long modified) =>
+        baseline is not null && baseline.Size == size && baseline.ModifiedNanoseconds == modified;
+
+    /// <summary>The stamp of a file's current state: its baseline's while that describes it, and otherwise the one it would be met with.</summary>
+    private static long StampOf(ContentBaseline? baseline, long size, long modified, long changed) =>
+        Describes(baseline, size, modified) ? baseline.Stamp : changed - modified;
 
     /// <summary>
     /// Makes a status safe to store as a baseline: once it is past its stamp and the file's pages are written back, no later

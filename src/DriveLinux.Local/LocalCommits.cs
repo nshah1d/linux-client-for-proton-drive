@@ -24,6 +24,8 @@ public enum LocalCommitKind
 /// <param name="PreviousSize">For a revision, the size the replaced file had when it was replaced, or null for a receipt from before this was recorded.</param>
 /// <param name="PreviousModified">For a revision, the modification time in nanoseconds since the Unix epoch the replaced file had when it was replaced, or null likewise.</param>
 /// <param name="PreviousChanged">For a revision, the status change time in nanoseconds since the Unix epoch of the replaced file once it stood under its kept name, or null where that was not recorded.</param>
+/// <param name="PreviousSha1">For a revision, the SHA-1 of what the replaced file was last known to hold before it was replaced, or null where none was known or the receipt is from before this was recorded.</param>
+/// <param name="ParentIdentity">The identity of the directory, by which it is found again when it was renamed or moved since, or null for a receipt from before this was recorded.</param>
 public sealed record LocalCommit(
     LocalCommitKind Kind,
     string ParentPath,
@@ -34,7 +36,9 @@ public sealed record LocalCommit(
     byte[] Sha1,
     long? PreviousSize = null,
     long? PreviousModified = null,
-    long? PreviousChanged = null)
+    long? PreviousChanged = null,
+    byte[]? PreviousSha1 = null,
+    long? ParentIdentity = null)
 {
     /// <summary>
     /// Whether the replaced file was kept beside the new one under an edit-conflict name, where it synchronises as a file
